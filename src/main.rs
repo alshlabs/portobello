@@ -17,7 +17,7 @@ enum Commands {
   #[clap(name = "pi")]
   Pi(cmd::pi::PiCommand),
 
-  /// Manage dsh
+  /// Run dsh with its own portable Node.js and pnpm (all arguments are forwarded to dsh)
   #[clap(name = "dsh")]
   Dsh(cmd::dsh::DshCommand),
 
@@ -30,7 +30,7 @@ enum Commands {
   Claude(cmd::claude::ClaudeCommand),
 
   /// Update the binary to the latest release
-  #[clap(name = "upgrade", visible_aliases = ["up", "u"])]
+  #[clap(name = "upgrade", visible_aliases = ["update", "up", "u"])]
   Upgrade(cmd::upgrade::UpgradeCommand),
 }
 

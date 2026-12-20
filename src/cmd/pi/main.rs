@@ -93,6 +93,7 @@ fn install(node_dir: &Path) -> anyhow::Result<()> {
   nodejs::install(node_dir, |staging| {
     nodejs::npm(
       staging,
+      &[],
       [
         "config",
         "set",
@@ -100,7 +101,7 @@ fn install(node_dir: &Path) -> anyhow::Result<()> {
         "--location=global",
       ],
     )?;
-    nodejs::npm(staging, ["install", "-g", PI_PACKAGE])
+    nodejs::npm(staging, &[], ["install", "-g", PI_PACKAGE])
   })
 }
 

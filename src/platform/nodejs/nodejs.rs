@@ -24,11 +24,12 @@ use crate::platform::archive;
 use crate::platform::http;
 
 /// Downloads the latest Node.js LTS into `node_dir`, then runs `setup` on it
-/// (e.g. to `npm install -g` a package into it).
+/// (e.g. to `npm install -g` a package into it), replacing any install already there.
 ///
-/// Everything happens in a staging directory that is renamed to `node_dir` only
-/// once it all succeeded, so a failed install doesn't leave a half-finished
-/// `node_dir` behind that a later run would mistake for a working one.
+/// Everything happens in a staging directory that replaces `node_dir` only once it
+/// all succeeded, so a failed install doesn't leave a half-finished `node_dir` behind
+/// that a later run would mistake for a working one (and a failed reinstall keeps the
+/// old one working). npm's command links are relative, so they survive the rename.
 pub fn install(
   node_dir: &Path,
   setup: impl FnOnce(&Path) -> anyhow::Result<()>,
@@ -64,34 +65,60 @@ pub fn install(
   .context("extract Node.js")?;
 
   setup(&staging.0)?;
-
-  fs::rename(&staging.0, node_dir)
-    .with_context(|| format!("move {} to {}", staging.0.display(), node_dir.display()))?;
-  Ok(())
+  replace_dir(&staging.0, node_dir)
 }
+
+/// Moves `from` to `to`. An existing `to` is moved aside rather than deleted first,
+/// so it can be put back if the move fails.
+fn replace_dir(
+  from: &Path,
+  to: &Path,
+) -> anyhow::Result<()> {
+  let mut old = to.as_os_str().to_owned();
+  old.push(".old");
+  let old = PathBuf::from(old);
+
+  remove_dir_if_exists(&old)?;
+  match fs::rename(to, &old) {
+    Err(err) if err.kind() != io::ErrorKind::NotFound => {
+      return Err(err).with_context(|| format!("move {} to {}", to.display(), old.display()));
+    }
+    _ => {}
+  }
+  if let Err(err) = fs::rename(from, to) {
+    let _ = fs::rename(&old, to);
+    return Err(err).with_context(|| format!("move {} to {}", from.display(), to.display()));
+  }
+  remove_dir_if_exists(&old)
+}
+
+fn remove_dir_if_exists(path: &Path) -> anyhow::Result<()> {
+  match fs::remove_dir_all(path) {
+    Err(err) if err.kind() != io::ErrorKind::NotFound => {
+      Err(err).with_context(|| format!("remove {}", path.display()))
+    }
+    _ => Ok(()),
+  }
+}
+
+/// Extra environment variables for npm and the commands it starts.
+pub type Envs = [(&'static str, PathBuf)];
 
 /// Runs the npm of the Node.js install in `node_dir`, with that install first on PATH.
 /// npm's stdout goes to stderr, so install output doesn't mix into a command's own output.
 pub fn npm<I, S>(
   node_dir: &Path,
+  envs: &Envs,
   args: I,
 ) -> anyhow::Result<()>
 where
   I: IntoIterator<Item = S>,
   S: AsRef<OsStr>,
 {
-  let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
-  let display = args
-    .iter()
-    .map(|a| a.to_string_lossy())
-    .collect::<Vec<_>>()
-    .join(" ");
+  let (mut cmd, display) = npm_command(node_dir, envs, args)?;
   eprintln!("npm {display}");
 
-  let status = Command::new(node_exe(node_dir))
-    .arg(npm_cli(node_dir))
-    .args(&args)
-    .env("PATH", path_with_bin(node_dir)?)
+  let status = cmd
     .stdin(Stdio::inherit())
     .stdout(io::stderr())
     .stderr(Stdio::inherit())
@@ -102,6 +129,56 @@ where
     anyhow::bail!("npm {display}: {status}");
   }
   Ok(())
+}
+
+/// Runs the npm of the Node.js install in `node_dir` and returns its trimmed stdout.
+pub fn npm_output<I, S>(
+  node_dir: &Path,
+  envs: &Envs,
+  args: I,
+) -> anyhow::Result<String>
+where
+  I: IntoIterator<Item = S>,
+  S: AsRef<OsStr>,
+{
+  let (mut cmd, display) = npm_command(node_dir, envs, args)?;
+
+  let output = cmd
+    .stdin(Stdio::null())
+    .stderr(Stdio::inherit())
+    .output()
+    .with_context(|| format!("npm {display}"))?;
+
+  if !output.status.success() {
+    anyhow::bail!("npm {display}: {}", output.status);
+  }
+  Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// `node npm-cli.js <args>` with this install first on PATH, and the args for messages.
+fn npm_command<I, S>(
+  node_dir: &Path,
+  envs: &Envs,
+  args: I,
+) -> anyhow::Result<(Command, String)>
+where
+  I: IntoIterator<Item = S>,
+  S: AsRef<OsStr>,
+{
+  let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+  let display = args
+    .iter()
+    .map(|a| a.to_string_lossy())
+    .collect::<Vec<_>>()
+    .join(" ");
+
+  let mut cmd = Command::new(node_exe(node_dir));
+  cmd
+    .arg(npm_cli(node_dir))
+    .args(&args)
+    .env("PATH", path_with_bin(node_dir)?)
+    .envs(envs.iter().map(|(key, value)| (key, value)));
+  Ok((cmd, display))
 }
 
 /// Where node and npm live inside a Node.js install.
@@ -208,10 +285,7 @@ struct StagingDir(PathBuf);
 
 impl StagingDir {
   fn new(path: PathBuf) -> anyhow::Result<Self> {
-    match fs::remove_dir_all(&path) {
-      Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err.into()),
-      _ => {}
-    }
+    remove_dir_if_exists(&path)?;
     fs::create_dir_all(&path).with_context(|| format!("create {}", path.display()))?;
     Ok(Self(path))
   }
