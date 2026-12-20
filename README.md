@@ -45,6 +45,9 @@ claude
 
 # Self Update
 portobllo update
+
+# Uninstall
+rm -rf "$HOME/.local/portobello" "$HOME/.local/bin/portobello"
 ```
 
 Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
