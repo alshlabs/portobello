@@ -23,6 +23,7 @@ use anyhow::Context;
 use sha2::Digest;
 use sha2::Sha256;
 
+use crate::platform::archive;
 use crate::platform::home;
 use crate::platform::http;
 
@@ -31,6 +32,10 @@ use crate::platform::http;
 pub enum Format {
   /// The download is the binary itself.
   Raw,
+  /// The binary is the file named `<bin>[.exe]` in a .tar.gz, at any depth.
+  TarGz,
+  /// The binary is the file named `<bin>[.exe]` in a .zip, at any depth.
+  Zip,
 }
 
 /// One downloadable build of a tool.
@@ -226,6 +231,8 @@ impl Store {
       Format::Raw => {
         download.persist(&bin).map_err(|err| err.error)?;
       }
+      Format::TarGz => archive::extract_tar_gz_file(download.reopen()?, &self.bin, &bin)?,
+      Format::Zip => archive::extract_zip_file(download.reopen()?, &self.bin, &bin)?,
     }
     #[cfg(unix)]
     {
@@ -493,6 +500,28 @@ mod tests {
     install_local(&store, "stable", &release("1.2.0"))?;
     assert!(!store.binary("1.0.0").exists());
     assert!(store.binary("1.2.0").exists());
+    Ok(())
+  }
+
+  #[test]
+  fn installs_from_an_archive() -> anyhow::Result<()> {
+    let (_dir, store) = store()?;
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut builder = tar::Builder::new(gz);
+    let mut header = tar::Header::new_gnu();
+    header.set_size(DATA.len() as u64);
+    header.set_cksum();
+    builder.append_data(&mut header, &store.bin, DATA)?;
+    let archive = builder.into_inner()?.finish()?;
+
+    let release = Release {
+      sha256: sha256(&archive),
+      size: None,
+      format: Format::TarGz,
+      ..release("1.0.0")
+    };
+    store.add_version(archive.as_slice(), &release, false)?;
+    assert_eq!(fs::read(store.binary("1.0.0"))?, DATA);
     Ok(())
   }
 

@@ -125,7 +125,8 @@ install method it detects. Run directly, it would write outside portobello.
 - During implementation, confirm the exact subcommand name in the version we
   ship.
 
-`update` is not an opencode subcommand, so intercepting it hides nothing. The
+As of 2.6.6, opencode lists `update` as an alias of `upgrade`, so
+intercepting both hides nothing that would have worked inside portobello. The
 only side effect is that `portobello opencode update` can't be used to open a
 project directory literally named `update`. In that case, use `./update`.
 

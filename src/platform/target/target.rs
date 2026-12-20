@@ -25,3 +25,15 @@ pub fn is_musl() -> bool {
     .iter()
     .any(|path| std::path::Path::new(path).exists())
 }
+
+/// Whether the CPU supports AVX2. Always false off x86, where it doesn't apply.
+pub fn has_avx2() -> bool {
+  #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+  {
+    std::arch::is_x86_feature_detected!("avx2")
+  }
+  #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+  {
+    false
+  }
+}

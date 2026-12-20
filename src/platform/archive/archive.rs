@@ -76,6 +76,59 @@ pub fn extract_zip(
   Ok(())
 }
 
+/// Writes the one file in a .tar.gz whose file name is name, at any depth, to
+/// dest. dest must not exist yet. It's an error if there is no such file.
+pub fn extract_tar_gz_file(
+  reader: impl Read,
+  name: &str,
+  dest: &Path,
+) -> anyhow::Result<()> {
+  let mut archive = tar::Archive::new(GzDecoder::new(reader));
+  for entry in archive.entries()? {
+    let mut entry = entry?;
+    let regular = matches!(
+      entry.header().entry_type(),
+      EntryType::Regular | EntryType::Continuous
+    );
+    if regular && file_name(&String::from_utf8_lossy(&entry.path_bytes())) == name {
+      return write_new(dest, &mut entry);
+    }
+  }
+  anyhow::bail!("{name} not found in archive")
+}
+
+/// Writes the one file in a .zip whose file name is name, at any depth, to
+/// dest. dest must not exist yet. It's an error if there is no such file.
+pub fn extract_zip_file(
+  reader: impl Read + Seek,
+  name: &str,
+  dest: &Path,
+) -> anyhow::Result<()> {
+  let mut archive = zip::ZipArchive::new(reader)?;
+  for i in 0..archive.len() {
+    let mut file = archive.by_index(i)?;
+    if file.is_file() && file_name(&file.name()?) == name {
+      return write_new(dest, &mut file);
+    }
+  }
+  anyhow::bail!("{name} not found in archive")
+}
+
+/// The last component of an archive path, which may use `/` or `\`.
+fn file_name(path: &str) -> &str {
+  path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn write_new(
+  dest: &Path,
+  reader: &mut impl Read,
+) -> anyhow::Result<()> {
+  let mut file =
+    fs::File::create_new(dest).with_context(|| format!("create {}", dest.display()))?;
+  io::copy(reader, &mut file)?;
+  Ok(())
+}
+
 /// Drops the first path component of an archive entry and joins the rest onto
 /// dest. Returns `None` for the top-level folder itself. Entries that would land
 /// outside dest are rejected.
@@ -171,5 +224,64 @@ mod tests {
   fn rejects_entries_outside_dest() {
     assert!(strip("node-v1/../etc/passwd").is_err());
     assert!(strip("node-v1/lib/../../x").is_err());
+  }
+
+  fn tar_gz(entries: &[(&str, &[u8])]) -> anyhow::Result<Vec<u8>> {
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut builder = tar::Builder::new(gz);
+    for (path, data) in entries {
+      let mut header = tar::Header::new_gnu();
+      header.set_size(data.len() as u64);
+      header.set_mode(0o755);
+      header.set_cksum();
+      builder.append_data(&mut header, path, *data)?;
+    }
+    Ok(builder.into_inner()?.finish()?)
+  }
+
+  fn zip(entries: &[(&str, &[u8])]) -> anyhow::Result<Vec<u8>> {
+    use std::io::Write;
+    let mut writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+    for (path, data) in entries {
+      writer.start_file(*path, zip::write::SimpleFileOptions::default())?;
+      writer.write_all(data)?;
+    }
+    Ok(writer.finish()?.into_inner())
+  }
+
+  #[test]
+  fn extracts_one_file_from_a_tar_gz() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (i, path) in ["opencode", "./opencode", "pkg/bin/opencode"]
+      .iter()
+      .enumerate()
+    {
+      let archive = tar_gz(&[("README", b"readme"), (path, b"binary")])?;
+      let dest = dir.path().join(i.to_string());
+      extract_tar_gz_file(archive.as_slice(), "opencode", &dest)?;
+      assert_eq!(fs::read(&dest)?, b"binary");
+    }
+
+    let archive = tar_gz(&[("opencode-other", b"x")])?;
+    assert!(
+      extract_tar_gz_file(archive.as_slice(), "opencode", &dir.path().join("missing")).is_err()
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn extracts_one_file_from_a_zip() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (i, path) in ["opencode.exe", "pkg/opencode.exe"].iter().enumerate() {
+      let archive = zip(&[("README", b"readme"), (path, b"binary")])?;
+      let dest = dir.path().join(i.to_string());
+      extract_zip_file(io::Cursor::new(archive), "opencode.exe", &dest)?;
+      assert_eq!(fs::read(&dest)?, b"binary");
+    }
+
+    let archive = zip(&[("opencode", b"x")])?;
+    let missing = dir.path().join("missing");
+    assert!(extract_zip_file(io::Cursor::new(archive), "opencode.exe", &missing).is_err());
+    Ok(())
   }
 }

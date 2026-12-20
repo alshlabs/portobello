@@ -25,7 +25,7 @@ enum Commands {
   #[clap(name = "orca")]
   Orca(cmd::orca::OrcaCommand),
 
-  /// Run opencode (not implemented yet)
+  /// Run opencode, downloaded from its GitHub releases (all arguments are forwarded to opencode)
   #[clap(name = "opencode")]
   Opencode(cmd::opencode::OpencodeCommand),
 
