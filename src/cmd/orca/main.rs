@@ -11,38 +11,77 @@
 //! `~/.config/portobello/orca`.
 
 use std::ffi::OsString;
+use std::net::IpAddr;
 
 #[derive(Debug, clap::Parser)]
-#[command(disable_help_flag = true, disable_version_flag = true)]
+#[command(
+  name = "orca",
+  arg_required_else_help = true,
+  after_help = "Any other command runs Orca's CLI, e.g. `orca status` or `orca pair devices`.\n\n\
+                Orca is installed into <PORTOBELLO_HOME>/orca. Update portobello itself with \
+                `portobello upgrade`."
+)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct OrcaCommand {
-  /// `serve`, `update [--force]`, `version`, or arguments for Orca's CLI
-  #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-  args: Vec<OsString>,
+  #[command(subcommand)]
+  pub command: OrcaCommands,
+}
+
+#[derive(Debug, clap::Subcommand)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum OrcaCommands {
+  /// Start Orca and serve it, with its web client (installs Orca first if needed)
+  ///
+  /// Starts Orca on a private loopback port and serves it, with its web client, on
+  /// http://<address>:<port>. Its web client page comes with a shared pairing, so
+  /// browsers need no pairing step, and anything that can reach the port gets full
+  /// access to Orca: put your own authentication in front of it (e.g. nginx with SSO).
+  ///
+  /// Other options go to Orca's serve (shown below), except --bind, --pairing-address
+  /// and --mobile-pairing: Orca stays on loopback, behind the proxy.
+  Serve(ServeCommand),
+
+  /// Install the latest Orca if it is newer than the installed one
+  Update {
+    /// Reinstall Orca even when it is up to date
+    #[arg(short, long)]
+    force: bool,
+  },
+
+  /// Show the installed and latest Orca versions
+  Version,
+
+  /// Orca's CLI
+  #[command(external_subcommand)]
+  Cli(Vec<OsString>),
+}
+
+#[derive(Debug, clap::Args)]
+#[command(disable_help_flag = true)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub struct ServeCommand {
+  /// The address to listen on. 0.0.0.0 (or ::) listens on every interface, with no
+  /// authentication
+  #[arg(long, default_value = "127.0.0.1")]
+  pub address: IpAddr,
+
+  /// The port to listen on
+  #[arg(long, default_value_t = 6768, value_parser = clap::value_parser!(u16).range(1..))]
+  pub port: u16,
+
+  /// Print help, followed by Orca's own serve options
+  #[arg(short, long)]
+  pub help: bool,
+
+  /// Options for Orca's serve, or one of its subcommands (such as `service`)
+  #[arg(allow_hyphen_values = true, value_name = "ORCA_ARGS")]
+  pub orca_args: Vec<OsString>,
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn main(args: &OrcaCommand) -> anyhow::Result<()> {
-  let _ = &args.args;
+pub fn main(_args: &OrcaCommand) -> anyhow::Result<()> {
   anyhow::bail!("orca is only supported on Linux")
 }
-
-#[cfg(target_os = "linux")]
-const USAGE: &str = "usage: orca <command> [args...]
-
-Commands:
-  serve [--address <ip>] [--port <p>]
-                      Start Orca and serve it, with its web client, on
-                      http://127.0.0.1:<p> (default 6768), installing Orca first if needed.
-                      Browsers are paired automatically, so put authentication in front
-                      of it (e.g. nginx SSO). Other arguments go to Orca
-                      (see: orca serve --help).
-  update [--force]    Install the latest Orca if it is newer than the installed one.
-                      --force reinstalls Orca even when it is up to date.
-  version             Show the installed and latest Orca versions.
-  <other> [args...]   Anything else runs Orca's CLI, e.g. orca pair devices
-
-Orca is installed into <PORTOBELLO_HOME>/orca. Update portobello itself with
-`portobello upgrade`.";
 
 #[cfg(target_os = "linux")]
 pub fn main(args: &OrcaCommand) -> anyhow::Result<()> {
@@ -53,36 +92,13 @@ pub fn main(args: &OrcaCommand) -> anyhow::Result<()> {
   use crate::platform::exec::exec;
   use crate::platform::home;
 
-  let args = args.args.as_slice();
-  let Some(first) = args.first() else {
-    eprintln!("{USAGE}");
-    std::process::exit(2);
-  };
   let installer = Installer::new(home::cmd_home("orca")?);
-
-  match first.to_str() {
-    Some("-h" | "--help" | "help") => {
-      println!("{USAGE}");
-      return Ok(());
-    }
-    Some("update") => {
-      let mut force = false;
-      for arg in &args[1..] {
-        if arg != "--force" && arg != "-f" {
-          anyhow::bail!("usage: orca update [--force]");
-        }
-        force = true;
-      }
-      return installer.update(force);
-    }
-    Some("version" | "--version") => {
-      if args.len() > 1 {
-        anyhow::bail!("usage: orca version");
-      }
-      return installer.print_version();
-    }
-    _ => {}
-  }
+  let cli_args = match &args.command {
+    OrcaCommands::Update { force } => return installer.update(*force),
+    OrcaCommands::Version => return installer.print_version(),
+    OrcaCommands::Serve(_) => None,
+    OrcaCommands::Cli(cli_args) => Some(cli_args),
+  };
 
   let dir = installer.ensure_installed()?;
   // Orca's CLI runs the app's bundled Node.js without starting Chromium
@@ -97,9 +113,34 @@ pub fn main(args: &OrcaCommand) -> anyhow::Result<()> {
     }
   }
 
-  if first == "serve" {
-    return serve(&dir, &args[1..]);
+  match (&args.command, cli_args) {
+    (OrcaCommands::Serve(serve_args), _) => serve(&dir, serve_args),
+    (_, cli_args) => {
+      match exec(std::process::Command::new(&cli).args(cli_args.into_iter().flatten()))
+        .with_context(|| format!("run {}", cli.display()))? {}
+    }
   }
-  match exec(std::process::Command::new(&cli).args(args))
-    .with_context(|| format!("run {}", cli.display()))? {}
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::Parser;
+
+  use super::*;
+
+  #[test]
+  fn other_commands_go_to_orca() -> anyhow::Result<()> {
+    let args = OrcaCommand::try_parse_from(["orca", "pair", "devices", "--json"])?;
+    let OrcaCommands::Cli(cli) = args.command else {
+      anyhow::bail!("expected Orca's CLI");
+    };
+    assert_eq!(cli, ["pair", "devices", "--json"]);
+    Ok(())
+  }
+
+  #[test]
+  fn command_is_valid() {
+    use clap::CommandFactory;
+    OrcaCommand::command().debug_assert();
+  }
 }

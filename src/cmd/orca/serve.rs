@@ -3,7 +3,6 @@
 
 use std::ffi::OsStr;
 use std::ffi::OsString;
-use std::net::IpAddr;
 use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 use std::net::TcpListener;
@@ -16,37 +15,20 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 
 use anyhow::Context;
+use clap::CommandFactory;
 use nix::sys::signal::Signal;
 use nix::sys::signal::killpg;
 use nix::unistd::Pid;
 use tokio::signal::unix::SignalKind;
 use tokio::signal::unix::signal;
 
+use super::main::OrcaCommand;
+use super::main::ServeCommand;
 use super::pairing;
 use super::pairing::Pairer;
 use super::proxy;
 use super::proxy::Proxy;
 use crate::platform::exec::exec;
-
-const DEFAULT_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-const DEFAULT_PORT: u16 = 6768;
-
-const SERVE_USAGE: &str =
-  "usage: orca serve [--address <ip>] [--port <port>] [orca serve options...]
-
-Starts Orca on a private loopback port and serves it, with its web client, on
-http://<address>:<port>. Its web client page comes with a shared pairing, so browsers
-need no pairing step, and anything that can reach the port gets full access to Orca:
-put your own authentication in front of it (e.g. nginx with SSO).
-
-Options:
-  --address <ip>  The address to listen on (default 127.0.0.1). 0.0.0.0 (or ::)
-                  listens on every interface, with no authentication.
-  --port <port>   The port to listen on (default 6768)
-
-Other options go to Orca's serve (shown below), except --bind, --pairing-address
-and --mobile-pairing: Orca stays on loopback, behind the proxy.
-";
 
 /// The signals passed on to Orca.
 const SIGNALS: [(SignalKind, Signal); 4] = [
@@ -59,8 +41,9 @@ const SIGNALS: [(SignalKind, Signal); 4] = [
 /// Serves the Orca install in `dir`. It exits with Orca's exit code.
 pub fn serve(
   dir: &Path,
-  args: &[OsString],
+  serve_args: &ServeCommand,
 ) -> anyhow::Result<()> {
+  let args = serve_args.orca_args.as_slice();
   let app_run = dir.join("AppRun");
   let mut orca_args: Vec<OsString> = Vec::new();
   if nix::unistd::geteuid().is_root() && !has_no_sandbox(args) {
@@ -77,13 +60,27 @@ pub fn serve(
     orca_args.extend_from_slice(args);
     return run_exec(&app_run, &orca_args);
   }
-  if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-    println!("{SERVE_USAGE}");
+  if serve_args.help {
+    let mut command = OrcaCommand::command();
+    command.build();
+    if let Some(serve) = command.find_subcommand_mut("serve") {
+      println!("{}", serve.render_long_help());
+    }
     orca_args.push("--help".into());
     return run_exec(&app_run, &orca_args);
   }
 
-  let (address, own_args) = serve_args(args)?;
+  for arg in args {
+    let name = arg.to_string_lossy();
+    let name = name.split('=').next().unwrap_or_default();
+    if matches!(name, "--bind" | "--pairing-address" | "--mobile-pairing") {
+      anyhow::bail!(
+        "{name} isn't supported: Orca stays on loopback, behind the proxy on --address and --port"
+      );
+    }
+  }
+  let (address, args) = own_options(serve_args)?;
+  let args = args.as_slice();
 
   // Listen first, so a port that's taken fails before Orca starts
   let listener = TcpListener::bind(address).with_context(|| format!("listen on {address}"))?;
@@ -109,7 +106,7 @@ pub fn serve(
     ]
     .map(OsString::from),
   );
-  orca_args.extend(own_args);
+  orca_args.extend_from_slice(args);
 
   let runtime = tokio::runtime::Builder::new_multi_thread()
     .enable_all()
@@ -188,47 +185,43 @@ fn run_exec(
   match exec(Command::new(bin).args(args)).with_context(|| format!("run {}", bin.display()))? {}
 }
 
-/// Splits serve's arguments into the proxy's own address (`--address`, `--port`) and
-/// Orca's.
-fn serve_args(args: &[OsString]) -> anyhow::Result<(SocketAddr, Vec<OsString>)> {
-  let mut address = DEFAULT_ADDRESS;
-  let mut port = DEFAULT_PORT;
+/// The proxy's address, and Orca's options without it. clap stops parsing at the first
+/// option it doesn't know (one of Orca's), so `--address` and `--port` after one of
+/// those are still in Orca's options, and are taken out here.
+fn own_options(serve_args: &ServeCommand) -> anyhow::Result<(SocketAddr, Vec<OsString>)> {
+  let mut address = serve_args.address;
+  let mut port = serve_args.port;
   let mut orca = Vec::new();
 
-  let mut args = args.iter();
+  let mut args = serve_args.orca_args.iter();
   while let Some(arg) = args.next() {
     let (name, value) = match arg.to_str().and_then(|arg| arg.split_once('=')) {
       Some((name, value)) => (name, Some(value)),
       None => (arg.to_str().unwrap_or_default(), None),
     };
-    match name {
-      "--address" | "--port" => {
-        let value = match value {
-          Some(value) => value,
-          None => args
-            .next()
-            .and_then(|value| value.to_str())
-            .with_context(|| format!("{name} needs a value"))?,
-        };
-        if name == "--address" {
-          // A literal IP, like Orca's --bind: a host name may stand for several
-          address = value.parse().map_err(|_| {
-            anyhow::anyhow!(
-              "invalid --address {value:?}: use an IP address such as 127.0.0.1 or 0.0.0.0"
-            )
-          })?;
-        } else {
-          port = value
-            .parse()
-            .ok()
-            .filter(|port| *port != 0)
-            .with_context(|| format!("invalid --port {value:?}"))?;
-        }
-      }
-      "--bind" | "--pairing-address" | "--mobile-pairing" => anyhow::bail!(
-        "{name} isn't supported: Orca stays on loopback, behind the proxy on --address and --port"
-      ),
-      _ => orca.push(arg.clone()),
+    if !matches!(name, "--address" | "--port") {
+      orca.push(arg.clone());
+      continue;
+    }
+    let value = match value {
+      Some(value) => value,
+      None => args
+        .next()
+        .and_then(|value| value.to_str())
+        .with_context(|| format!("{name} needs a value"))?,
+    };
+    if name == "--address" {
+      address = value.parse().map_err(|_| {
+        anyhow::anyhow!(
+          "invalid --address {value:?}: use an IP address such as 127.0.0.1 or 0.0.0.0"
+        )
+      })?;
+    } else {
+      port = value
+        .parse()
+        .ok()
+        .filter(|port| *port != 0)
+        .with_context(|| format!("invalid --port {value:?}"))?;
     }
   }
   Ok((SocketAddr::new(address, port), orca))
@@ -255,26 +248,37 @@ fn exit_code(status: ExitStatus) -> i32 {
 
 #[cfg(test)]
 mod tests {
+  use clap::Parser;
+
+  use super::super::main::OrcaCommands;
   use super::*;
 
-  fn args(list: &[&str]) -> Vec<OsString> {
-    list.iter().map(OsString::from).collect()
+  fn own(args: &[&str]) -> anyhow::Result<(SocketAddr, Vec<OsString>)> {
+    let mut command_line = vec!["orca", "serve"];
+    command_line.extend_from_slice(args);
+    let OrcaCommands::Serve(serve) = OrcaCommand::try_parse_from(command_line)?.command else {
+      anyhow::bail!("expected serve");
+    };
+    own_options(&serve)
   }
 
   #[test]
-  fn splits_serve_args() -> anyhow::Result<()> {
-    let (address, orca) = serve_args(&args(&["--supervise", "--port", "8080", "--json"]))?;
+  fn finds_own_options_anywhere() -> anyhow::Result<()> {
+    let (address, orca) = own(&["--supervise", "--port", "8080", "--json"])?;
     assert_eq!(address, "127.0.0.1:8080".parse()?);
-    assert_eq!(orca, args(&["--supervise", "--json"]));
+    assert_eq!(orca, ["--supervise", "--json"]);
 
-    let (address, orca) = serve_args(&args(&["--address=::", "--port=1"]))?;
+    let (address, orca) = own(&["--address=::", "--port=1"])?;
     assert_eq!(address, "[::]:1".parse()?);
     assert_eq!(orca, Vec::<OsString>::new());
 
-    assert!(serve_args(&args(&["--port", "0"])).is_err());
-    assert!(serve_args(&args(&["--port"])).is_err());
-    assert!(serve_args(&args(&["--address", "localhost"])).is_err());
-    assert!(serve_args(&args(&["--bind=0.0.0.0"])).is_err());
+    let (address, _) = own(&["--json", "--address", "0.0.0.0"])?;
+    assert_eq!(address, "0.0.0.0:6768".parse()?);
+
+    assert!(own(&["--port", "0"]).is_err());
+    assert!(own(&["--json", "--port", "0"]).is_err());
+    assert!(own(&["--json", "--port"]).is_err());
+    assert!(own(&["--address", "localhost"]).is_err());
     Ok(())
   }
 }
