@@ -29,7 +29,7 @@ enum Commands {
   #[clap(name = "opencode")]
   Opencode(cmd::opencode::OpencodeCommand),
 
-  /// Manage claude
+  /// Run Claude Code, downloaded per release channel (all arguments are forwarded to claude)
   #[clap(name = "claude")]
   Claude(cmd::claude::ClaudeCommand),
 
