@@ -14,10 +14,16 @@ _**MacOS Users**: MacOS uses ancient CLI utils. You need to manually update them
 _**Windows Users**: I recommend installing [MSYS2](https://www.msys2.org/), installing zsh, omzsh and [uutils/coreutils](https://github.com/uutils/coreutils). WSL2 is also alright if you're happy with the VM workflow that comes with it._
 
 ```bash
-# Linux AMD64
 mkdir -p "$HOME/.local/portobello"
-# Linux ARM64: portobello-linux-arm64.tar.gz  ·  MacOS ARM64: portobello-macos-arm64.tar.gz
+
+# Linux AMD64
 curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/portobello-linux-amd64.tar.gz | tar -xvzf - -C "$HOME/.local/portobello"
+
+# Linux ARM64
+curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/portobello-linux-arm64.tar.gz | tar -xvzf - -C "$HOME/.local/portobello"
+
+# MacOS ARM64
+curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/portobello-macos-arm64.tar.gz | tar -xvzf - -C "$HOME/.local/portobello"
 
 # Optionally, change the directory that tools are installed to
 # By default, they are installed next to the executable
