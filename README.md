@@ -21,7 +21,7 @@ export PORTOBELLO_HOME="$HOME/.local/portobello"
 
 # Add portobello to PATH
 export PATH="$HOME/.local/bin:$PATH"
-ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/bin/portobello"
+ln -sr "$HOME/.local/portobello/portobello" "$HOME/.local/bin/portobello"
 
 # Link the tools you use by name
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/pi"
