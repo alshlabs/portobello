@@ -33,6 +33,10 @@ enum Commands {
   #[clap(name = "claude")]
   Claude(cmd::claude::ClaudeCommand),
 
+  /// Run chrome-devtools-mcp
+  #[clap(name = "chrome-devtools-mcp")]
+  ChromeDevtoolsMcp(cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand),
+
   /// Update the binary to the latest release
   #[clap(name = "upgrade", visible_aliases = ["update", "up", "u"])]
   Upgrade(cmd::upgrade::UpgradeCommand),
@@ -47,6 +51,9 @@ fn main() -> anyhow::Result<()> {
     Some("orca") => return cmd::orca::main(&cmd::orca::OrcaCommand::parse()),
     Some("opencode") => return cmd::opencode::main(&cmd::opencode::OpencodeCommand::parse()),
     Some("claude") => return cmd::claude::main(&cmd::claude::ClaudeCommand::parse()),
+    Some("chrome-devtools-mcp") => {
+      return cmd::chrome_devtools_mcp::main(&cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand::parse());
+    }
     _ => {}
   }
 
@@ -57,6 +64,7 @@ fn main() -> anyhow::Result<()> {
     Commands::Orca(args) => cmd::orca::main(&args),
     Commands::Opencode(args) => cmd::opencode::main(&args),
     Commands::Claude(args) => cmd::claude::main(&args),
+    Commands::ChromeDevtoolsMcp(args) => cmd::chrome_devtools_mcp::main(&args),
   }
 }
 
