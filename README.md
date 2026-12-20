@@ -1,4 +1,4 @@
-# Portobello
+# Portobello 🍄‍🟫
 
 Portable installs of AI coding harnesses, from a single binary.
 
