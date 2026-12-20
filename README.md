@@ -12,7 +12,7 @@ Portable installs of AI coding harnesses, from a single binary.
 | `portobello dsh` | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (`@deepseek-ai/dsh`) | Node.js, npm, pnpm   |
 | `portobello orca` | [Orca](https://github.com/stablyai/orca), as a headless server with its web client (**Linux only**) | Orca's own AppImage |
 
-`claude` is reserved for a future harness and isn't implemented yet.
+`claude` and `opencode` are reserved for future harnesses and aren't implemented yet.
 
 ## How This Works and Why
 

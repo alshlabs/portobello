@@ -25,6 +25,10 @@ enum Commands {
   #[clap(name = "orca")]
   Orca(cmd::orca::OrcaCommand),
 
+  /// Run opencode (not implemented yet)
+  #[clap(name = "opencode")]
+  Opencode(cmd::opencode::OpencodeCommand),
+
   /// Manage claude
   #[clap(name = "claude")]
   Claude(cmd::claude::ClaudeCommand),
@@ -41,6 +45,7 @@ fn main() -> anyhow::Result<()> {
     Some("pi") => return cmd::pi::main(&cmd::pi::PiCommand::parse()),
     Some("dsh") => return cmd::dsh::main(&cmd::dsh::DshCommand::parse()),
     Some("orca") => return cmd::orca::main(&cmd::orca::OrcaCommand::parse()),
+    Some("opencode") => return cmd::opencode::main(&cmd::opencode::OpencodeCommand::parse()),
     Some("claude") => return cmd::claude::main(&cmd::claude::ClaudeCommand::parse()),
     _ => {}
   }
@@ -50,6 +55,7 @@ fn main() -> anyhow::Result<()> {
     Commands::Pi(args) => cmd::pi::main(&args),
     Commands::Dsh(args) => cmd::dsh::main(&args),
     Commands::Orca(args) => cmd::orca::main(&args),
+    Commands::Opencode(args) => cmd::opencode::main(&args),
     Commands::Claude(args) => cmd::claude::main(&args),
   }
 }
