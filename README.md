@@ -194,7 +194,7 @@ The channel is chosen by, in order: `--channel`, then `$PORTOBELLO_CLAUDE_CHANNE
 
 ### opencode
 
-Portobello installs the newest stable opencode release from GitHub: the right build for your OS and CPU, including the `baseline` build on x64 CPUs without AVX2 and the `musl` build on musl Linux.
+Portobello installs the newest stable opencode release from GitHub: the right build for your OS and CPU, including the `baseline` build on x64 CPUs without AVX2.
 
 ```bash
 opencode                         # run opencode
@@ -359,7 +359,7 @@ pi
 dsh web
 ```
 
-The Linux binaries are static (musl), but the Node.js they download is the official glibc build, so pi and dsh won't run on musl distributions such as Alpine. Claude Code and opencode use their musl builds there.
+The Linux binaries are static (musl), but the Node.js and the native harnesses they download are glibc builds, so pi, dsh, Claude Code and opencode won't run on musl distributions such as Alpine.
 
 # Install (Windows)
 
