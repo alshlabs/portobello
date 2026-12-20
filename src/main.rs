@@ -52,7 +52,9 @@ fn main() -> anyhow::Result<()> {
     Some("opencode") => return cmd::opencode::main(&cmd::opencode::OpencodeCommand::parse()),
     Some("claude") => return cmd::claude::main(&cmd::claude::ClaudeCommand::parse()),
     Some("chrome-devtools-mcp") => {
-      return cmd::chrome_devtools_mcp::main(&cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand::parse());
+      return cmd::chrome_devtools_mcp::main(
+        &cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand::parse(),
+      );
     }
     _ => {}
   }

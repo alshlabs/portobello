@@ -36,12 +36,14 @@ ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/pi"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/dsh"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/opencode"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/claude"
+ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/chrome-devtools-mcp"
 
 # Then call them directly
 pi
 dsh
 opencode
 claude
+chrome-devtools-mcp
 ```
 
 ## Update and Uninstall
@@ -64,4 +66,5 @@ Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
 | `dsh`      | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh)     | Node.js, npm, pnpm  | [`.docs/dsh`](.docs/dsh/README.md) |
 | `claude`   | [Claude Code](https://github.com/anthropics/claude-code)               | none (native)       | [`.docs/claude`](.docs/claude/README.md) |
 | `opencode` | [opencode](https://github.com/anomalyco/opencode)                      | none (native)       | [`.docs/opencode`](.docs/opencode/README.md) |
+| `chrome-devtools-mcp` | [chrome-devtools-mcp](https://www.npmjs.com/package/chrome-devtools-mcp) | Node.js, npm | [`.docs/chrome-devtools-mcp`](.docs/chrome-devtools-mcp/README.md) |
 | `orca`     | [Orca](https://github.com/stablyai/orca) headless server (**Linux only**) | Orca's AppImage | [`.docs/orca`](.docs/orca/README.md) |
