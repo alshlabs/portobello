@@ -110,10 +110,6 @@ sits in a temp file, so that's free.
 This is a new module, used by both resolvers.
 
 - `os()` and `arch()` come from `cfg!(target_os)` and `cfg!(target_arch)`.
-- `is_musl()` is Linux only. It returns true when portobello itself was built
-  for the musl target. Checking for `/lib/libc.musl-*.so.1` on disk is not
-  enough: `musl-tools` on a glibc distro leaves the loader behind, and the
-  downloaded musl binaries then fail to exec.
 - `has_avx2()` is x86_64 only. It uses
   `std::arch::is_x86_feature_detected!("avx2")`.
   - This is a std macro, so no dependency is needed, and it works the same on

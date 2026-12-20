@@ -23,12 +23,7 @@ struct GithubRelease {
 
 /// The newest stable opencode release for this platform.
 pub fn fetch() -> anyhow::Result<Release> {
-  let (asset, format) = asset(
-    target::os(),
-    target::arch(),
-    target::has_avx2(),
-    target::is_musl(),
-  )?;
+  let (asset, format) = asset(target::os(), target::arch(), target::has_avx2())?;
 
   let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
   let releases: Vec<GithubRelease> =
@@ -101,12 +96,11 @@ fn checksum(
     .with_context(|| format!("no checksum for {asset}"))
 }
 
-/// The release asset for a platform, e.g. `opencode-linux-x64-baseline-musl.tar.gz`.
+/// The release asset for a platform, e.g. `opencode-linux-x64-baseline.tar.gz`.
 fn asset(
   os: &str,
   arch: &str,
   avx2: bool,
-  musl: bool,
 ) -> anyhow::Result<(String, Format)> {
   let (os_name, ext, format) = match os {
     "linux" => ("linux", "tar.gz", Format::TarGz),
@@ -124,9 +118,8 @@ fn asset(
   } else {
     ""
   };
-  let musl = if os == "linux" && musl { "-musl" } else { "" };
   Ok((
-    format!("opencode-{os_name}-{arch_name}{baseline}{musl}.{ext}"),
+    format!("opencode-{os_name}-{arch_name}{baseline}.{ext}"),
     format,
   ))
 }
@@ -139,92 +132,40 @@ mod tests {
     os: &str,
     arch: &str,
     avx2: bool,
-    musl: bool,
   ) -> anyhow::Result<String> {
-    asset(os, arch, avx2, musl).map(|(name, _)| name)
+    asset(os, arch, avx2).map(|(name, _)| name)
   }
 
   #[test]
   fn maps_every_platform_to_its_asset() -> anyhow::Result<()> {
     let cases = [
-      ("linux", "x86_64", true, false, "opencode-linux-x64.tar.gz"),
+      ("linux", "x86_64", true, "opencode-linux-x64.tar.gz"),
       (
         "linux",
         "x86_64",
-        false,
         false,
         "opencode-linux-x64-baseline.tar.gz",
       ),
-      (
-        "linux",
-        "x86_64",
-        true,
-        true,
-        "opencode-linux-x64-musl.tar.gz",
-      ),
-      (
-        "linux",
-        "x86_64",
-        false,
-        true,
-        "opencode-linux-x64-baseline-musl.tar.gz",
-      ),
-      (
-        "linux",
-        "aarch64",
-        false,
-        false,
-        "opencode-linux-arm64.tar.gz",
-      ),
-      (
-        "linux",
-        "aarch64",
-        false,
-        true,
-        "opencode-linux-arm64-musl.tar.gz",
-      ),
-      ("macos", "x86_64", true, false, "opencode-darwin-x64.zip"),
-      (
-        "macos",
-        "x86_64",
-        false,
-        false,
-        "opencode-darwin-x64-baseline.zip",
-      ),
-      (
-        "macos",
-        "aarch64",
-        false,
-        false,
-        "opencode-darwin-arm64.zip",
-      ),
-      ("windows", "x86_64", true, false, "opencode-windows-x64.zip"),
+      ("linux", "aarch64", false, "opencode-linux-arm64.tar.gz"),
+      ("macos", "x86_64", true, "opencode-darwin-x64.zip"),
+      ("macos", "x86_64", false, "opencode-darwin-x64-baseline.zip"),
+      ("macos", "aarch64", false, "opencode-darwin-arm64.zip"),
+      ("windows", "x86_64", true, "opencode-windows-x64.zip"),
       (
         "windows",
         "x86_64",
-        false,
         false,
         "opencode-windows-x64-baseline.zip",
       ),
-      (
-        "windows",
-        "aarch64",
-        false,
-        false,
-        "opencode-windows-arm64.zip",
-      ),
+      ("windows", "aarch64", false, "opencode-windows-arm64.zip"),
     ];
-    for (os, arch, avx2, musl, expected) in cases {
-      assert_eq!(
-        name(os, arch, avx2, musl)?,
-        expected,
-        "{os} {arch} avx2={avx2} musl={musl}"
-      );
+    for (os, arch, avx2, expected) in cases {
+      assert_eq!(name(os, arch, avx2)?, expected, "{os} {arch} avx2={avx2}");
     }
-    assert_eq!(asset("linux", "x86_64", true, false)?.1, Format::TarGz);
-    assert_eq!(asset("macos", "aarch64", false, false)?.1, Format::Zip);
-    assert!(name("freebsd", "x86_64", true, false).is_err());
-    assert!(name("linux", "riscv64", false, false).is_err());
+    assert_eq!(asset("linux", "x86_64", true)?.1, Format::TarGz);
+    assert_eq!(asset("macos", "aarch64", false)?.1, Format::Zip);
+    assert!(name("freebsd", "x86_64", true).is_err());
+    assert!(name("linux", "riscv64", false).is_err());
     Ok(())
   }
 
