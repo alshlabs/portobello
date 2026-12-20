@@ -16,22 +16,40 @@ enum Commands {
   #[clap(name = "pi")]
   Pi(cmd::pi::PiCommand),
 
+  /// Manage dsh
+  #[clap(name = "dsh")]
+  Dsh(cmd::dsh::DshCommand),
+
+  /// Manage orca
+  #[clap(name = "orca")]
+  Orca(cmd::orca::OrcaCommand),
+
+  /// Manage claude
+  #[clap(name = "claude")]
+  Claude(cmd::claude::ClaudeCommand),
+
   /// Update the binary to the latest release
   #[clap(name = "upgrade", visible_aliases = ["up", "u"])]
   Upgrade(cmd::upgrade::UpgradeCommand),
 }
 
 fn main() -> anyhow::Result<()> {
-  // When invoked as `pi` (e.g. via symlink/rename), skip the top-level
-  // subcommand and dispatch straight to the pi command.
+  // When invoked under a tool's name (e.g. via symlink/rename), skip the
+  // top-level subcommand and dispatch straight to that tool's command.
   match exe_name().as_deref() {
     Some("pi") => return cmd::pi::main(&cmd::pi::PiCommand::parse()),
+    Some("dsh") => return cmd::dsh::main(&cmd::dsh::DshCommand::parse()),
+    Some("orca") => return cmd::orca::main(&cmd::orca::OrcaCommand::parse()),
+    Some("claude") => return cmd::claude::main(&cmd::claude::ClaudeCommand::parse()),
     _ => {}
   }
 
   match Command::parse().command {
     Commands::Upgrade(args) => cmd::upgrade::main(&args),
     Commands::Pi(args) => cmd::pi::main(&args),
+    Commands::Dsh(args) => cmd::dsh::main(&args),
+    Commands::Orca(args) => cmd::orca::main(&args),
+    Commands::Claude(args) => cmd::claude::main(&args),
   }
 }
 
