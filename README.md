@@ -86,6 +86,7 @@ pi portable npm ...              # run pi's bundled npm
 dsh portable version             # show the installed and latest dsh versions
 dsh portable update              # reinstall Node.js LTS, dsh and pnpm if npm has a newer dsh
 dsh portable update --force      # reinstall even if dsh is up to date (e.g. to pick up a new Node.js LTS)
+dsh portable update --check      # only check for a newer dsh (same as `dsh portable version`)
 dsh portable node ...            # run dsh's bundled node
 dsh portable npm ...             # run dsh's bundled npm
 dsh portable pnpm ...            # run dsh's bundled pnpm
@@ -97,6 +98,10 @@ dsh portable pnpm ...            # run dsh's bundled pnpm
 pi update                        # pi's own updater, run with pi's bundled node/npm
 dsh portable update              # see above (`dsh update` is passed to dsh itself)
 orca update                      # install the latest Orca if it's newer (--force: always)
+claude update                    # update every installed claude channel (--channel C: just one)
+opencode update                  # update opencode to the newest stable release
+
+# add --check to the dsh, orca, claude and opencode updates to only report whether one is available
 
 portobello upgrade               # update portobello itself from GitHub releases
 portobello upgrade --check       # check for a newer portobello without installing it
@@ -116,6 +121,7 @@ orca serve --port 8080           # ...on http://127.0.0.1:8080
 orca serve --address 0.0.0.0     # ...on port 6768 of every interface (no authentication!)
 orca update                      # install the latest Orca if it's newer than the installed one
 orca update --force              # ...even if it's up to date
+orca update --check              # only check for a newer Orca (same as `orca version`)
 orca version                     # show the installed and latest Orca versions
 orca status                      # anything else goes to Orca's CLI, e.g. `orca pair devices`
 ```

@@ -6,7 +6,7 @@
 //!
 //! - `claude [--channel latest|stable] [args...]` runs claude, installing the
 //!   channel first if needed. An explicit `--channel` becomes the default.
-//! - `claude [--channel C] update [--channel C] [--force]` updates the channel,
+//! - `claude [--channel C] update [--channel C] [--force | --check]` updates (or only checks) the channel,
 //!   or every installed channel. `upgrade` is the same, matching claude's alias.
 
 use std::ffi::OsString;
@@ -27,7 +27,7 @@ use crate::platform::exec::exec;
 #[command(disable_help_flag = true, disable_version_flag = true)]
 pub struct ClaudeCommand {
   /// Arguments forwarded to claude, optionally led by `--channel <latest|stable>`,
-  /// or `update [--channel C] [--force]` to update the installed channels
+  /// or `update [--channel C] [--force | --check]` to update the installed channels
   #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
   args: Vec<OsString>,
 }

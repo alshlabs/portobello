@@ -7,8 +7,12 @@ use crate::platform::binstore::Store;
 #[command(name = "opencode update")]
 pub struct OpencodeUpdateCommand {
   /// Download again even if opencode is up to date
-  #[arg(long)]
+  #[arg(long, conflicts_with = "check")]
   force: bool,
+
+  /// Only report whether an update is available, without installing it
+  #[arg(long)]
+  check: bool,
 
   /// Accepted from `opencode upgrade <target>` only to explain that it's unsupported
   #[arg(hide = true)]
@@ -27,6 +31,17 @@ pub fn main(
 
   let release = release::fetch()?;
   let version = &release.version;
+  if args.check {
+    match store.channel_version(CHANNEL)? {
+      None => println!("opencode: {version} available (not installed)"),
+      Some(installed) if installed == *version => println!("opencode: {version} (up to date)"),
+      Some(installed) => println!(
+        "opencode: update available, {installed} → {version} (run `opencode update` to install it)"
+      ),
+    }
+    return Ok(());
+  }
+
   let changed = match store.install(CHANNEL, &release, args.force)? {
     None => {
       println!("opencode: {version} (installed)");

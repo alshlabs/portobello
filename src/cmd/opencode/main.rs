@@ -5,7 +5,7 @@
 //! config and data stay in their normal locations.
 //!
 //! - `opencode [args...]` runs opencode, installing it first if needed.
-//! - `opencode update [--force]` updates it. `upgrade` is the same, since
+//! - `opencode update [--force | --check]` updates it (or only checks). `upgrade` is the same, since
 //!   opencode's own `upgrade` would install outside `PORTOBELLO_HOME`.
 
 use std::ffi::OsString;
@@ -25,7 +25,7 @@ pub const CHANNEL: &str = "latest";
 #[derive(Debug, clap::Parser)]
 #[command(disable_help_flag = true, disable_version_flag = true)]
 pub struct OpencodeCommand {
-  /// Arguments forwarded to opencode, or `update [--force]` to update it
+  /// Arguments forwarded to opencode, or `update [--force | --check]` to update it
   #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
   args: Vec<OsString>,
 }

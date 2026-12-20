@@ -11,8 +11,12 @@ pub struct ClaudeUpdateCommand {
   channel: Option<Channel>,
 
   /// Download again even if the channel is up to date
-  #[arg(long)]
+  #[arg(long, conflicts_with = "check")]
   force: bool,
+
+  /// Only report whether an update is available, without installing it
+  #[arg(long)]
+  check: bool,
 }
 
 /// `channel` is a `--channel` given before `update`; one after it wins.
@@ -40,6 +44,16 @@ pub fn main(
   for channel in channels {
     let release = release::fetch(channel)?;
     let version = &release.version;
+    if args.check {
+      match store.channel_version(channel.as_str())? {
+        None => println!("{channel}: {version} available (not installed)"),
+        Some(installed) if installed == *version => println!("{channel}: {version} (up to date)"),
+        Some(installed) => println!(
+          "{channel}: update available, {installed} → {version} (run `claude update` to install it)"
+        ),
+      }
+      continue;
+    }
     match store.install(channel.as_str(), &release, args.force)? {
       None => println!("{channel}: {version} (installed)"),
       Some(previous) if previous == *version => {

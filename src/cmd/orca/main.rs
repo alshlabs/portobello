@@ -44,8 +44,12 @@ pub enum OrcaCommands {
   /// Install the latest Orca if it is newer than the installed one
   Update {
     /// Reinstall Orca even when it is up to date
-    #[arg(short, long)]
+    #[arg(short, long, conflicts_with = "check")]
     force: bool,
+
+    /// Only report whether an update is available, without installing it
+    #[arg(long)]
+    check: bool,
   },
 
   /// Show the installed and latest Orca versions
@@ -94,8 +98,10 @@ pub fn main(args: &OrcaCommand) -> anyhow::Result<()> {
 
   let installer = Installer::new(home::cmd_home("orca")?);
   let cli_args = match &args.command {
-    OrcaCommands::Update { force } => return installer.update(*force),
-    OrcaCommands::Version => return installer.print_version(),
+    OrcaCommands::Update { check: true, .. } | OrcaCommands::Version => {
+      return installer.print_version();
+    }
+    OrcaCommands::Update { force, .. } => return installer.update(*force),
     OrcaCommands::Serve(_) => None,
     OrcaCommands::Cli(cli_args) => Some(cli_args),
   };

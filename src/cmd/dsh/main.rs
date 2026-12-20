@@ -17,7 +17,8 @@
 //! `dsh portable <node|npm|pnpm> ...` runs the bundled tools directly,
 //! `dsh portable version` compares the installed harness with its latest release, and
 //! `dsh portable update [--force]` reinstalls the latest Node.js LTS, harness and pnpm
-//! (without `--force`, only when npm has a newer harness). Everything else goes to the
+//! (without `--force`, only when npm has a newer harness), and
+//! `dsh portable update --check` is the same as `dsh portable version`. Everything else goes to the
 //! harness, so `dsh update` would boot a profile named "update".
 
 use std::ffi::OsString;
@@ -138,7 +139,8 @@ fn portable_target(args: &[OsString]) -> anyhow::Result<Target> {
     Some("update") => match rest.as_slice() {
       [] => Target::Update { force: false },
       [Some("--force")] => Target::Update { force: true },
-      _ => anyhow::bail!("usage: dsh portable update [--force]"),
+      [Some("--check")] => Target::Version,
+      _ => anyhow::bail!("usage: dsh portable update [--force | --check]"),
     },
     _ => anyhow::bail!(USAGE),
   })
