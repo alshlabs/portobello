@@ -12,18 +12,11 @@ pub fn arch() -> &'static str {
 
 /// Whether this is a musl Linux system (e.g. Alpine).
 ///
-/// True when portobello itself is a musl build, or when the musl loader exists,
-/// which is the same check Anthropic's installer makes.
+/// True when portobello itself is a musl build. Probing the filesystem is not
+/// enough: `musl-tools` on a glibc distro leaves the musl loader behind, and
+/// the musl builds picked from it then fail to exec.
 pub fn is_musl() -> bool {
-  if cfg!(target_env = "musl") {
-    return true;
-  }
-  if !cfg!(target_os = "linux") {
-    return false;
-  }
-  ["/lib/libc.musl-x86_64.so.1", "/lib/libc.musl-aarch64.so.1"]
-    .iter()
-    .any(|path| std::path::Path::new(path).exists())
+  cfg!(all(target_os = "linux", target_env = "musl"))
 }
 
 /// Whether the CPU supports AVX2. Always false off x86, where it doesn't apply.
