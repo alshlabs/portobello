@@ -21,7 +21,7 @@ enum Commands {
   #[clap(name = "dsh")]
   Dsh(cmd::dsh::DshCommand),
 
-  /// Manage orca
+  /// Run a headless Orca server with its web client (Linux only; arguments go to Orca)
   #[clap(name = "orca")]
   Orca(cmd::orca::OrcaCommand),
 
