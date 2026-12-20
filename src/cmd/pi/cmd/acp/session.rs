@@ -1,0 +1,329 @@
+use std::collections::HashMap;
+use std::hash::BuildHasher;
+use std::hash::RandomState;
+use std::io::BufReader;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Child;
+use std::process::ChildStdin;
+use std::process::Command;
+use std::process::Stdio;
+use std::sync::mpsc::Sender;
+use std::thread;
+use std::time::Duration;
+use std::time::Instant;
+use std::time::SystemTime;
+
+use anyhow::Context;
+use serde_json::Map;
+use serde_json::Value;
+use serde_json::json;
+
+use super::main::Event;
+use super::permission::Mode;
+use super::rpc;
+
+/// How long pi gets to shut down after its stdin closes before it is killed.
+const GRACE: Duration = Duration::from_secs(3);
+
+/// One editor session and the pi child that serves it.
+pub struct Session {
+  pub cwd: PathBuf,
+  /// `PB_ACP_CONFIG` for the extension: the editor's MCP servers in pi's shape.
+  pub config: String,
+  pub mode: Mode,
+  pub pi: Option<Pi>,
+  /// Tells this pi's events apart from those of an earlier, crashed one.
+  pub generation: u64,
+  /// The editor's request id of the running `session/prompt`.
+  pub prompt: Option<Value>,
+  pub cancelled: bool,
+  pub last_assistant: Option<Value>,
+  pub tools: HashMap<String, Tool>,
+  /// "Always" permission answers by tool name.
+  pub always: HashMap<String, bool>,
+  pub models: Value,
+  pub model: String,
+}
+
+pub struct Tool {
+  /// The `tool_call` update sent to the editor, reused for permission requests.
+  pub call: Value,
+  pub name: String,
+  pub diffs: Vec<Value>,
+}
+
+pub struct Pi {
+  child: Child,
+  stdin: ChildStdin,
+}
+
+impl Session {
+  pub fn new(
+    cwd: PathBuf,
+    mcp_servers: Option<&Value>,
+  ) -> Session {
+    Session {
+      cwd,
+      config: json!({"mcpServers": mcp_servers_for_pi(mcp_servers)}).to_string(),
+      mode: Mode::Ask,
+      pi: None,
+      generation: 0,
+      prompt: None,
+      cancelled: false,
+      last_assistant: None,
+      tools: HashMap::new(),
+      always: HashMap::new(),
+      models: Value::Null,
+      model: String::new(),
+    }
+  }
+
+  /// Starts pi in RPC mode for this session; its stdout records arrive as `Event::Pi`.
+  pub fn spawn(
+    &mut self,
+    mut cmd: Command,
+    id: &str,
+    extension: &Path,
+    events: &Sender<Event>,
+  ) -> anyhow::Result<()> {
+    cmd
+      .args(["--mode", "rpc", "--session-id", id, "--approve", "-e"])
+      .arg(extension)
+      .current_dir(&self.cwd)
+      .env("PB_ACP_CONFIG", &self.config)
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::inherit());
+    let mut child = cmd.spawn().context("start pi")?;
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+      anyhow::bail!("pi started without piped stdio");
+    };
+
+    self.generation = self.generation.wrapping_add(1);
+    let generation = self.generation;
+    let session = id.to_owned();
+    let events = events.clone();
+    thread::spawn(move || {
+      let mut reader = BufReader::new(stdout);
+      let mut buf = Vec::new();
+      while let Ok(Some(line)) = rpc::read_line(&mut reader, &mut buf) {
+        match serde_json::from_slice(line) {
+          Ok(record) => {
+            if events
+              .send(Event::Pi(session.clone(), generation, record))
+              .is_err()
+            {
+              return;
+            }
+          }
+          Err(e) => eprintln!("pi acp: unreadable record from pi: {e}"),
+        }
+      }
+      if events.send(Event::PiExited(session, generation)).is_err() {
+        eprintln!("pi acp: pi exited after shutdown");
+      }
+    });
+    self.pi = Some(Pi { child, stdin });
+    Ok(())
+  }
+
+  pub fn send(
+    &mut self,
+    command: &Value,
+  ) -> anyhow::Result<()> {
+    let Some(pi) = &mut self.pi else {
+      anyhow::bail!("pi is not running for this session");
+    };
+    rpc::write(&mut pi.stdin, command).context("send a command to pi")
+  }
+}
+
+impl Pi {
+  pub fn wait(mut self) -> String {
+    match self.child.wait() {
+      Ok(status) => status.to_string(),
+      Err(e) => e.to_string(),
+    }
+  }
+}
+
+/// Closes every pi's stdin (pi's orderly shutdown), then kills those still running
+/// after the grace period.
+pub fn stop(pis: Vec<Pi>) {
+  let mut children: Vec<Child> = pis
+    .into_iter()
+    .map(|pi| {
+      drop(pi.stdin);
+      pi.child
+    })
+    .collect();
+  let deadline = Instant::now() + GRACE;
+  while Instant::now() < deadline {
+    children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+    if children.is_empty() {
+      return;
+    }
+    thread::sleep(Duration::from_millis(50));
+  }
+  for mut child in children {
+    if let Err(e) = child.kill().and_then(|()| child.wait().map(drop)) {
+      eprintln!("pi acp: stop pi: {e}");
+    }
+  }
+}
+
+/// A random UUID (v4 layout) for a new session.
+pub fn new_id() -> String {
+  let a = RandomState::new().hash_one(SystemTime::now());
+  let b = RandomState::new().hash_one(std::process::id());
+  format!(
+    "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
+    a >> 32,
+    (a >> 16) & 0xffff,
+    a & 0xfff,
+    (b >> 48) & 0x3fff | 0x8000,
+    b & 0xffff_ffff_ffff
+  )
+}
+
+/// Pi's rule for session ids, which end up in its argv and file names: letters, digits,
+/// `.`, `_` and `-`, starting and ending with a letter or digit.
+pub fn valid_id(id: &str) -> bool {
+  let ends = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+  id.len() <= 128
+    && ends(id.chars().next())
+    && ends(id.chars().last())
+    && id
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// ACP `mcpServers` (`[{name, command, args, env: [{name, value}]}]` or
+/// `[{type: "http", name, url, headers}]`) as pi's `mcpServers` map. Names get pi's
+/// allowed characters; SSE servers are dropped (pi has no SSE).
+fn mcp_servers_for_pi(servers: Option<&Value>) -> Value {
+  let pairs = |list: Option<&Value>| -> Map<String, Value> {
+    let mut map = Map::new();
+    for pair in list.and_then(Value::as_array).into_iter().flatten() {
+      if let (Some(name), Some(value)) =
+        (pair.get("name").and_then(Value::as_str), pair.get("value"))
+      {
+        map.insert(name.to_owned(), value.clone());
+      }
+    }
+    map
+  };
+  let mut out = Map::new();
+  for server in servers.and_then(Value::as_array).into_iter().flatten() {
+    let Some(name) = server.get("name").and_then(Value::as_str) else {
+      continue;
+    };
+    let name: String = name
+      .chars()
+      .map(|c| {
+        if c.is_ascii_alphanumeric() || c == '-' {
+          c
+        } else {
+          '_'
+        }
+      })
+      .collect();
+    let config = match (
+      server.get("type").and_then(Value::as_str),
+      server.get("url"),
+    ) {
+      (Some("sse"), _) => continue,
+      (_, Some(url)) => json!({"url": url, "headers": pairs(server.get("headers"))}),
+      (_, None) => json!({
+        "command": server.get("command"),
+        "args": server.get("args").unwrap_or(&json!([])),
+        "env": pairs(server.get("env")),
+      }),
+    };
+    out.insert(name, config);
+  }
+  Value::Object(out)
+}
+
+/// An ACP prompt (content blocks) as pi's `message` text and `images`. Embedded resources
+/// are inlined; resource links become their URI.
+pub fn prompt_input(blocks: Option<&Value>) -> (String, Vec<Value>) {
+  let mut text = String::new();
+  let mut images = Vec::new();
+  for block in blocks.and_then(Value::as_array).into_iter().flatten() {
+    let field = |key: &str| block.get(key).and_then(Value::as_str);
+    match field("type") {
+      Some("text") => text.push_str(field("text").unwrap_or_default()),
+      Some("image") => {
+        if let (Some(data), Some(mime)) = (field("data"), field("mimeType")) {
+          images.push(json!({"type": "image", "data": data, "mimeType": mime}));
+        }
+      }
+      Some("resource_link") => text.push_str(field("uri").unwrap_or_default()),
+      Some("resource") => {
+        let resource = |key: &str| {
+          block
+            .pointer(&format!("/resource/{key}"))
+            .and_then(Value::as_str)
+        };
+        if let (Some(uri), Some(body)) = (resource("uri"), resource("text")) {
+          text.push_str(&["\n<resource uri=\"", uri, "\">\n", body, "\n</resource>\n"].concat());
+        }
+      }
+      _ => {}
+    }
+  }
+  (text, images)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn validates_session_ids() {
+    assert!(valid_id(&new_id()));
+    assert!(valid_id("a.b_c-1"));
+    for bad in ["", "-a", "a-", "../a", "a/b", "a b", ".a", &"a".repeat(129)] {
+      assert!(!valid_id(bad), "{bad}");
+    }
+  }
+
+  #[test]
+  fn converts_mcp_servers() {
+    let acp = json!([
+      {"name": "fs tools", "command": "/bin/fs", "args": ["-x"], "env": [{"name": "K", "value": "v"}]},
+      {"type": "http", "name": "docs", "url": "https://x/mcp", "headers": [{"name": "Authorization", "value": "Bearer t"}]},
+      {"type": "sse", "name": "old", "url": "https://x/sse", "headers": []},
+    ]);
+    assert_eq!(
+      mcp_servers_for_pi(Some(&acp)),
+      json!({
+        "fs_tools": {"command": "/bin/fs", "args": ["-x"], "env": {"K": "v"}},
+        "docs": {"url": "https://x/mcp", "headers": {"Authorization": "Bearer t"}},
+      })
+    );
+    assert_eq!(mcp_servers_for_pi(None), json!({}));
+  }
+
+  #[test]
+  fn flattens_prompts() {
+    let blocks = json!([
+      {"type": "text", "text": "Fix "},
+      {"type": "resource_link", "name": "a.rs", "uri": "file:///p/a.rs"},
+      {"type": "resource", "resource": {"uri": "file:///p/b.rs", "text": "fn b() {}"}},
+      {"type": "image", "data": "AAA", "mimeType": "image/png"},
+      {"type": "audio", "data": "x", "mimeType": "audio/wav"},
+    ]);
+    let (text, images) = prompt_input(Some(&blocks));
+    assert_eq!(
+      text,
+      "Fix file:///p/a.rs\n<resource uri=\"file:///p/b.rs\">\nfn b() {}\n</resource>\n"
+    );
+    assert_eq!(
+      images,
+      [json!({"type": "image", "data": "AAA", "mimeType": "image/png"})]
+    );
+  }
+}

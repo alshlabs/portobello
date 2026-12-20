@@ -13,7 +13,7 @@ struct Command {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-  /// Run pi with its own portable Node.js (all arguments are forwarded to pi)
+  /// Run pi with its own portable Node.js (`pi exec ...` forwards arguments to pi, `pi acp` serves editors)
   #[clap(name = "pi")]
   Pi(cmd::pi::PiCommand),
 

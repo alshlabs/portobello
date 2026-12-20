@@ -1,19 +1,29 @@
 # Portobello 🍄‍🟫
 
-Portable installs of AI coding harnesses, from a single binary.
+Portable installs of AI tools, from a single binary.
 
-- Each Node.js harness gets its own Node.js. Global node and version managers (`n`/`nvm`/`fnm`/corepack) can't break it.
+```bash
+# Call the tool
+./portobello pi
+
+# Link the tool as `pi`
+ln -sr ./portobello ./pi
+
+# Call it directly as pi
+./pi
+```
+
 - Native harnesses (Claude Code, opencode) are downloaded straight from their publishers, checksum-verified, and kept out of your global install folders.
 - One native executable for every harness, which upgrades itself.
 - Everything lives in one folder. Delete it to uninstall.
 
 | Command          | Harness                                                  | Bundled tools        |
 | ---------------- | -------------------------------------------------------- | -------------------- |
-| `portobello pi`  | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`@earendil-works/pi-coding-agent`) | Node.js, npm         |
-| `portobello dsh` | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (`@deepseek-ai/dsh`) | Node.js, npm, pnpm   |
-| `portobello orca` | [Orca](https://github.com/stablyai/orca), as a headless server with its web client (**Linux only**) | Orca's own AppImage |
-| `portobello claude` | [Claude Code](https://github.com/anthropics/claude-code), from Anthropic's release channels | none (native binary) |
-| `portobello opencode` | [opencode](https://github.com/anomalyco/opencode), from its GitHub releases | none (native binary) |
+| `pi`  | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`@earendil-works/pi-coding-agent`) | Node.js, npm         |
+| `dsh` | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (`@deepseek-ai/dsh`) | Node.js, npm, pnpm   |
+| `claude` | [Claude Code](https://github.com/anthropics/claude-code), from Anthropic's release channels | none (native binary) |
+| `opencode` | [opencode](https://github.com/anomalyco/opencode), from its GitHub releases | none (native binary) |
+| `orca` | [Orca](https://github.com/stablyai/orca), as a headless server with its web client (**Linux only**) | Orca's own AppImage |
 
 ## How This Works and Why
 
@@ -24,7 +34,8 @@ The first time you run a Node.js harness (pi, dsh), Portobello downloads the lat
 ```text
 $PORTOBELLO_HOME/
 ├── pi/
-│   └── nodejs/             # Node.js + pi
+│   ├── nodejs/             # Node.js + pi
+│   └── acp/extension-<hash>/   # the pi extension `pi acp` loads
 ├── dsh/
 │   ├── nodejs/             # Node.js + dsh + pnpm
 │   ├── npm-cache/
@@ -63,10 +74,11 @@ Portobello gives each harness its own dedicated `node` and keeps everything nice
 
 ## Usage
 
-Every argument after the harness name is forwarded to the harness:
+Every argument after the harness name is forwarded to the harness, except for pi, whose arguments go after `pi exec` (see [Pi](#pi)):
 
 ```bash
 portobello pi                    # start pi
+portobello pi exec -p "task"
 portobello dsh web               # start dsh's web UI
 portobello dsh headless "task"
 portobello claude -p "task"
@@ -91,12 +103,9 @@ On Windows, where symlinks need extra permissions, use a small shim on your `PAT
 
 ### Portable commands
 
-Each Node.js harness has a `portable` subcommand to reach its bundled tools:
+dsh has a `portable` subcommand to reach its bundled tools (pi has them directly, see [Pi](#pi)):
 
 ```bash
-pi portable node ...             # run pi's bundled node
-pi portable npm ...              # run pi's bundled npm
-
 dsh portable version             # show the installed and latest dsh versions
 dsh portable update              # reinstall Node.js LTS, dsh and pnpm if npm has a newer dsh
 dsh portable update --force      # reinstall even if dsh is up to date (e.g. to pick up a new Node.js LTS)
@@ -124,6 +133,42 @@ portobello upgrade --check       # check for a newer portobello without installi
 `portobello upgrade` also accepts `update`, `up` and `u`.
 
 To start a harness from scratch, delete its folder (for example `$PORTOBELLO_HOME/pi`). It's reinstalled the next time you run it.
+
+## Pi
+
+Portobello's `pi` has its own subcommands. Pi's prompts and flags go after `pi exec`:
+
+```bash
+pi                               # start pi's TUI
+pi exec [args...]                # run pi with every argument forwarded: pi exec --continue, pi exec -p "task"
+pi node ...                      # run pi's bundled node
+pi npm ...                       # run pi's bundled npm
+pi update [args...]              # pi's own `pi update` (--extensions, --models, --all, ...), run with the bundled node/npm
+pi acp                           # an ACP agent over stdio, for editors
+```
+
+Pi's own update check is turned off (`PI_SKIP_VERSION_CHECK=1`); use `pi update`.
+
+### Editors (ACP)
+
+`pi acp` lets editors that speak the [Agent Client Protocol](https://agentclientprotocol.com) use pi, without changes to your pi config. For example, in Zed's `settings.json`:
+
+```json
+{
+  "agent_servers": {
+    "pi": { "command": "pi", "args": ["acp"] }
+  }
+}
+```
+
+- Each editor session runs its own `pi --mode rpc` in the session's folder. Sessions are pi's normal sessions, so `pi exec --resume` lists them too, and the editor can reopen them.
+- Pi's own tools read and write files and run commands; the editor's file system and terminal aren't used.
+- Modes: `ask` (default) asks before edits, commands and any other tool; `accept-edits` edits freely and asks before the rest; `full` never asks. Reads and searches never ask.
+- The editor's MCP servers (stdio and HTTP) are added to the session, alongside those in your pi config. The model can be picked from the editor.
+- Log in once in a terminal (`pi`, then `/login`). Editors that support terminal login run `pi acp --login` for you.
+- A small pi extension is installed into `$PORTOBELLO_HOME/pi/acp/extension-<hash>/` and loaded only by `pi acp`.
+
+Not supported yet: listing, deleting or forking sessions from the editor, plans, and the editor's file system and terminal.
 
 ## Claude Code and opencode
 
@@ -380,7 +425,7 @@ sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/opencode"
 export PORTOBELLO_HOME="/usr/local/portobello/home"
 
 # Install the harnesses (the first start must run as root, as users can't write there)
-sudo --preserve-env=PORTOBELLO_HOME pi --version
+sudo --preserve-env=PORTOBELLO_HOME pi exec --version
 sudo --preserve-env=PORTOBELLO_HOME dsh --version
 sudo --preserve-env=PORTOBELLO_HOME claude --version
 sudo --preserve-env=PORTOBELLO_HOME opencode --version
