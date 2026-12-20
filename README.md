@@ -2,7 +2,8 @@
 
 Portable installs of AI coding harnesses, from a single binary.
 
-- Each harness gets its own Node.js. Global node and version managers (`n`/`nvm`/`fnm`/corepack) can't break it.
+- Each Node.js harness gets its own Node.js. Global node and version managers (`n`/`nvm`/`fnm`/corepack) can't break it.
+- Native harnesses (Claude Code, opencode) are downloaded straight from their publishers, checksum-verified, and kept out of your global install folders.
 - One native executable for every harness, which upgrades itself.
 - Everything lives in one folder. Delete it to uninstall.
 
@@ -11,14 +12,14 @@ Portable installs of AI coding harnesses, from a single binary.
 | `portobello pi`  | [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`@earendil-works/pi-coding-agent`) | Node.js, npm         |
 | `portobello dsh` | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (`@deepseek-ai/dsh`) | Node.js, npm, pnpm   |
 | `portobello orca` | [Orca](https://github.com/stablyai/orca), as a headless server with its web client (**Linux only**) | Orca's own AppImage |
-
-`claude` and `opencode` are reserved for future harnesses and aren't implemented yet.
+| `portobello claude` | [Claude Code](https://github.com/anthropics/claude-code), from Anthropic's release channels | none (native binary) |
+| `portobello opencode` | [opencode](https://github.com/anomalyco/opencode), from its GitHub releases | none (native binary) |
 
 ## How This Works and Why
 
-`portobello` is a single native executable. It wraps and manages the Node.js process that runs each harness.
+`portobello` is a single native executable. It wraps and manages the process that runs each harness.
 
-The first time you run a harness, Portobello downloads the latest Node.js LTS from [nodejs.org](https://nodejs.org) into that harness's own folder, then installs the harness from npm into it. Setup output goes to stderr, so the first start is safe even when an editor launches the harness and reads its stdout (for example `dsh acp`).
+The first time you run a Node.js harness (pi, dsh), Portobello downloads the latest Node.js LTS from [nodejs.org](https://nodejs.org) into that harness's own folder, then installs the harness from npm into it. Setup output goes to stderr, so the first start is safe even when an editor launches the harness and reads its stdout (for example `dsh acp`).
 
 ```text
 $PORTOBELLO_HOME/
@@ -28,16 +29,25 @@ $PORTOBELLO_HOME/
 │   ├── nodejs/             # Node.js + dsh + pnpm
 │   ├── npm-cache/
 │   └── pnpm/               # pnpm store, cache, state and global dir
-└── orca/
-    ├── current -> versions/<version>-<id>
-    └── versions/           # extracted Orca AppImages
+├── orca/
+│   ├── current -> versions/<version>-<id>
+│   └── versions/           # extracted Orca AppImages
+├── claude/
+│   ├── versions/<version>/claude
+│   ├── channels/           # latest, stable: the version each channel points to
+│   └── default             # the channel used when none is given
+└── opencode/
+    ├── versions/<version>/opencode
+    └── channels/latest
 ```
 
 Orca is different: it is an Electron app, so Portobello downloads its official Linux AppImage instead (see [Orca](#orca)).
 
+Claude Code and opencode ship as single native binaries, so there is no Node.js. Portobello downloads the build for your platform, checks it against the publisher's SHA-256, and installs it into a new `versions/<version>` folder before switching to it, so a failed download leaves the working version alone. Versions no longer used by any channel are removed. See [Claude Code and opencode](#claude-code-and-opencode).
+
 The home folder is `$PORTOBELLO_HOME`. When that isn't set, it's `.portobello` in the **current directory**, so you will usually want to set `PORTOBELLO_HOME` (see [Install](#install)).
 
-Your harness config stays where the harness normally keeps it (`~/.pi`, `~/.dsh`, `~/.config/orca`, ...). Portobello doesn't touch it.
+Your harness config stays where the harness normally keeps it (`~/.pi`, `~/.dsh`, `~/.config/orca`, `~/.claude`, `~/.config/opencode`, ...). Portobello doesn't touch it.
 
 ### But why?
 
@@ -59,25 +69,29 @@ Every argument after the harness name is forwarded to the harness:
 portobello pi                    # start pi
 portobello dsh web               # start dsh's web UI
 portobello dsh headless "task"
+portobello claude -p "task"
+portobello opencode
 ```
 
 ### Calling a harness by name
 
-If the executable is invoked as `pi`, `dsh` or `orca` (via a symlink, or by renaming it), it behaves as that harness directly, so `pi ...` is the same as `portobello pi ...`:
+If the executable is invoked as `pi`, `dsh`, `orca`, `claude` or `opencode` (via a symlink, or by renaming it), it behaves as that harness directly, so `pi ...` is the same as `portobello pi ...`:
 
 ```bash
 ln -s "$(command -v portobello)" "$HOME/.local/bin/pi"
 ln -s "$(command -v portobello)" "$HOME/.local/bin/dsh"
+ln -s "$(command -v portobello)" "$HOME/.local/bin/claude"
 
 pi
 dsh web
+claude
 ```
 
 On Windows, where symlinks need extra permissions, use a small shim on your `PATH` instead, such as `pi.cmd` containing `@portobello pi %*`.
 
 ### Portable commands
 
-Each harness has a `portable` subcommand to reach its bundled tools:
+Each Node.js harness has a `portable` subcommand to reach its bundled tools:
 
 ```bash
 pi portable node ...             # run pi's bundled node
@@ -110,6 +124,41 @@ portobello upgrade --check       # check for a newer portobello without installi
 `portobello upgrade` also accepts `update`, `up` and `u`.
 
 To start a harness from scratch, delete its folder (for example `$PORTOBELLO_HOME/pi`). It's reinstalled the next time you run it.
+
+## Claude Code and opencode
+
+Claude Code and opencode would normally update themselves, installing new versions outside `$PORTOBELLO_HOME`. Portobello turns their auto-updaters off (`DISABLE_AUTOUPDATER=1`, `OPENCODE_DISABLE_AUTOUPDATE=1`) and handles `update` and `upgrade` itself. Every other argument goes to the harness.
+
+### Claude Code
+
+Claude Code has two release channels, `latest` and `stable`, and each can be installed side by side.
+
+```bash
+claude                           # run the default channel (latest, unless you've picked another)
+claude --channel stable          # run stable, and make it the default from now on
+claude --channel latest -p "hi"  # --channel must come first; everything after it goes to claude
+claude update                    # update every installed channel
+claude update --channel stable   # update (or install) just one channel
+claude update --force            # download again even if up to date
+claude update --check            # only report whether an update is available
+```
+
+The channel is chosen by, in order: `--channel`, then `$PORTOBELLO_CLAUDE_CHANNEL`, then the last `--channel` you used, then `latest`. The environment variable doesn't change the saved default.
+
+### opencode
+
+Portobello installs the newest stable opencode release from GitHub: the right build for your OS and CPU, including the `baseline` build on x64 CPUs without AVX2 and the `musl` build on musl Linux.
+
+```bash
+opencode                         # run opencode
+opencode update                  # install the newest stable release (`upgrade` works too)
+opencode update --force          # download again even if up to date
+opencode update --check          # only report whether an update is available
+```
+
+Installing a specific version (`opencode upgrade <version>`) and `--method` aren't supported. Release checks use GitHub's unauthenticated API, which allows 60 requests an hour.
+
+After an update, restart running sessions to use the new version. opencode keeps a background server running between sessions; the next `opencode` you start replaces it with the new version.
 
 ## Orca
 
@@ -255,13 +304,15 @@ export PATH="$HOME/.local/portobello:$PATH"
 ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/pi"
 ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/dsh"
 ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/orca"   # Linux only
+ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/claude"
+ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/opencode"
 
 # Run it
 pi
 dsh web
 ```
 
-The Linux binaries are static (musl), but the Node.js they download is the official glibc build, so harnesses won't run on musl distributions such as Alpine.
+The Linux binaries are static (musl), but the Node.js they download is the official glibc build, so pi and dsh won't run on musl distributions such as Alpine. Claude Code and opencode use their musl builds there.
 
 # Install (Windows)
 
@@ -282,6 +333,8 @@ Remove-Item "$env:TEMP\portobello.tar.gz"
 # Optional: call the harnesses by name
 Set-Content "$dir\pi.cmd" "@portobello pi %*"
 Set-Content "$dir\dsh.cmd" "@portobello dsh %*"
+Set-Content "$dir\claude.cmd" "@portobello claude %*"
+Set-Content "$dir\opencode.cmd" "@portobello opencode %*"
 
 # Set PORTOBELLO_HOME and add the folder to your PATH (for this terminal, and for new terminals)
 $env:PORTOBELLO_HOME = "$dir\home"
@@ -319,7 +372,9 @@ sudo mkdir -p "/usr/local/portobello" "/usr/local/bin" && \
 curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/portobello-linux-amd64.tar.gz | sudo tar -xvzf - -C "/usr/local/portobello" && \
 sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/portobello" && \
 sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/pi" && \
-sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/dsh"
+sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/dsh" && \
+sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/claude" && \
+sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/opencode"
 
 # Every user needs the same PORTOBELLO_HOME, e.g. in /etc/environment or /etc/profile.d/portobello.sh
 export PORTOBELLO_HOME="/usr/local/portobello/home"
@@ -327,6 +382,8 @@ export PORTOBELLO_HOME="/usr/local/portobello/home"
 # Install the harnesses (the first start must run as root, as users can't write there)
 sudo --preserve-env=PORTOBELLO_HOME pi --version
 sudo --preserve-env=PORTOBELLO_HOME dsh --version
+sudo --preserve-env=PORTOBELLO_HOME claude --version
+sudo --preserve-env=PORTOBELLO_HOME opencode --version
 
 # Run it (any user)
 pi
@@ -335,6 +392,8 @@ dsh web
 # Upgrade (as root)
 sudo portobello upgrade
 sudo --preserve-env=PORTOBELLO_HOME dsh portable update
+sudo --preserve-env=PORTOBELLO_HOME claude update
+sudo --preserve-env=PORTOBELLO_HOME opencode update
 ```
 
 # Development
@@ -348,4 +407,4 @@ cargo clippy --all-targets --workspace -- -D warnings   # lints, as run in CI
 
 Every push to `main` is built for all platforms and published as a GitHub release by `.github/workflows/release.yaml`.
 
-Each command lives in `src/cmd/<name>`. Logic shared between commands (downloading and installing Node.js, archives, HTTP, process exec, the home folder) lives in `src/platform/<name>`.
+Each command lives in `src/cmd/<name>`. Logic shared between commands (downloading and installing Node.js, versioned binary installs, archives, HTTP, process exec, the home folder) lives in `src/platform/<name>`. See `AGENTS.md` for the conventions.
