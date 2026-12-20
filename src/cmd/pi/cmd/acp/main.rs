@@ -4,15 +4,18 @@
 //! session in the session's folder. Pi's own tools read and write the disk; the editor's
 //! file system and terminal are not used. Sessions are pi's normal sessions, so
 //! `pi exec --resume` lists them too. Editors can list, load, resume, fork, rename and
-//! delete them (deleting removes pi's session file); a script next to the extension
-//! (`sessions.mjs`) looks them up with pi's own session code.
+//! delete them (deleting removes pi's session files, subagents included); a script next
+//! to the extension (`sessions.mjs`) looks them up with pi's own session code.
 //!
 //! A small pi extension, installed into `<PORTOBELLO_HOME>/pi/acp/extension-<hash>/`,
 //! registers the editor's MCP servers, tells the model about the editor's additional folders,
 //! and routes every tool call through `pi acp`, which allows it, rejects it or asks the
 //! editor, depending on the session mode: `ask` (default), `accept-edits` (asks for edits
 //! outside the session's folders) or `full`. Reads and searches never ask. Dialogs of the
-//! user's other pi extensions become editor forms when the editor supports them.
+//! user's other pi extensions become editor forms when the editor supports them. When the
+//! editor supports subagents, the extension also registers a `subagent` tool; each child
+//! runs as its own ACP session (`<parent>.sub<n>`) under its parent, and children are not
+//! listed by `session/list`.
 //!
 //! `pi acp --login` opens pi's TUI to log in (`/login`); editors that support terminal
 //! login run it for the user.
@@ -45,6 +48,10 @@ use crate::platform::home;
 
 /// Title prefix of the extension's permission `select`; the rest is the tool call id.
 const PERMISSION: &str = "pb-acp-permission:";
+/// Title prefix of a `subagent` tool's `input`.
+const SUBAGENT: &str = "pb-acp-subagent:";
+/// Running children per root session.
+const MAX_CHILDREN: usize = 4;
 
 #[derive(Debug, clap::Parser)]
 pub struct PiAcpCommand {
@@ -126,6 +133,7 @@ pub fn main(args: &PiAcpCommand) -> anyhow::Result<()> {
     requests: HashMap::new(),
     next_id: 0,
     elicitation: false,
+    subagents: false,
   };
   for event in &inbox {
     match event {
@@ -188,9 +196,12 @@ fn read_editor(events: &Sender<Event>) {
 
 /// What to do with the response to a command sent to pi.
 enum Then {
-  /// `session/load`: replay `get_messages`, then continue as `Models`.
+  /// Opening a saved session: note its children from `get_messages`, replay the
+  /// conversation if `replay` (`session/load`, not `session/resume`), then continue as
+  /// `Models`.
   Replay {
     editor: Value,
+    replay: bool,
   },
   /// Opening a session: keep the models, then ask for the thinking levels. `load` leaves
   /// the session id out of the reply (`session/load` and `session/resume`).
@@ -228,13 +239,27 @@ enum Then {
     editor: Value,
   },
   Stats,
+  /// A child's `get_state` before its prompt starts.
+  ChildState {
+    child: String,
+  },
+  /// The response to a child's `prompt`.
+  ChildPrompt {
+    child: String,
+  },
+  /// A child's `get_session_stats` after it settles.
+  ChildStats {
+    child: String,
+    stop: Result<&'static str, String>,
+    text: String,
+  },
   Ignore,
 }
 
 impl Then {
   fn editor(&self) -> Option<&Value> {
     match self {
-      Then::Replay { editor }
+      Then::Replay { editor, .. }
       | Then::Models { editor, .. }
       | Then::Levels { editor, .. }
       | Then::State { editor, .. }
@@ -242,7 +267,13 @@ impl Then {
       | Then::Options { editor }
       | Then::Title { editor, .. }
       | Then::Reply { editor } => Some(editor),
-      Then::Commands | Then::Prompt | Then::Stats | Then::Ignore => None,
+      Then::Commands
+      | Then::Prompt
+      | Then::Stats
+      | Then::ChildState { .. }
+      | Then::ChildPrompt { .. }
+      | Then::ChildStats { .. }
+      | Then::Ignore => None,
     }
   }
 }
@@ -344,6 +375,70 @@ fn permission_response(
   json!({"type": "extension_ui_response", "id": ui_id, "value": value})
 }
 
+fn subagent_response(
+  ui_id: &Value,
+  result: &Value,
+) -> Value {
+  json!({"type": "extension_ui_response", "id": ui_id, "value": result.to_string()})
+}
+
+fn child_name(
+  title: Option<&str>,
+  task: &str,
+) -> String {
+  let label = title
+    .map(sessions::clean_title)
+    .filter(|label| !label.is_empty())
+    .unwrap_or_else(|| sessions::clean_title(task));
+  let label: String = label.chars().take(80).collect();
+  format!("subagent: {label}")
+}
+
+/// Methods an editor may not send with a child's session id.
+fn restricted_method(method: &str) -> bool {
+  matches!(
+    method,
+    "session/prompt"
+      | "session/load"
+      | "session/resume"
+      | "session/close"
+      | "session/delete"
+      | "session/set_mode"
+      | "session/set_config_option"
+      | "session/set_title"
+  )
+}
+
+/// A parsed `pb-acp-subagent:` dialog payload.
+struct SubagentDialog {
+  tool_call: String,
+  task: String,
+  title: Option<String>,
+  description: Option<String>,
+  session: Option<String>,
+}
+
+impl SubagentDialog {
+  fn parse(payload: &str) -> Option<Self> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let text = |key: &str| {
+      value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+    };
+    Some(SubagentDialog {
+      tool_call: text("toolCallId")?,
+      task: text("task")?,
+      title: text("title"),
+      description: text("description"),
+      session: text("session"),
+    })
+  }
+}
+
 struct Agent {
   node_dir: PathBuf,
   acp_dir: PathBuf,
@@ -359,6 +454,8 @@ struct Agent {
   next_id: u64,
   /// The editor shows elicitation forms.
   elicitation: bool,
+  /// The editor understands subagent child sessions.
+  subagents: bool,
 }
 
 impl Agent {
@@ -519,18 +616,12 @@ impl Agent {
         };
         let models = json!({"type": "get_available_models"});
         let opened = match how {
-          How::Load => {
+          How::Load | How::Resume => {
             let then = Then::Replay {
               editor: editor.clone(),
+              replay: matches!(how, How::Load),
             };
             self.open(&sid, &params, None, json!({"type": "get_messages"}), then)
-          }
-          How::Resume => {
-            let then = Then::Models {
-              editor: editor.clone(),
-              load: true,
-            };
-            self.open(&sid, &params, None, models, then)
           }
           How::Fork => {
             let then = Then::Models {
@@ -576,11 +667,24 @@ impl Agent {
     id: &Value,
     params: &Value,
   ) -> Result<Option<Value>, RpcError> {
+    if restricted_method(method)
+      && let Some(sid) = params.get("sessionId").and_then(Value::as_str)
+      && (session::is_child(sid)
+        || self
+          .sessions
+          .get(sid)
+          .is_some_and(|session| session.parent.is_some()))
+    {
+      return Err(invalid("not allowed for a subagent session"));
+    }
     match method {
       "initialize" => {
         self.elicitation = params
           .pointer("/clientCapabilities/elicitation/form")
           .is_some_and(|form| !form.is_null());
+        self.subagents = params
+          .pointer("/clientCapabilities/subagents")
+          .is_some_and(|cap| !cap.is_null());
         Ok(Some(initialize(params)))
       }
       "authenticate" => Ok(Some(json!({}))),
@@ -625,41 +729,7 @@ impl Agent {
         self.session(sid)?.mode = mode;
         Ok(Some(json!({})))
       }
-      "session/set_config_option" => {
-        let sid = str_param(params, "sessionId")?;
-        let value = str_param(params, "value")?;
-        let (command, then) = match str_param(params, "configId")? {
-          "model" => {
-            let (provider, model) = value
-              .split_once('/')
-              .ok_or_else(|| invalid("unknown model"))?;
-            let command = json!({"type": "set_model", "provider": provider, "modelId": model});
-            let then = Then::SetModel {
-              editor: id.clone(),
-              value: value.to_owned(),
-            };
-            (command, then)
-          }
-          "thought_level" => {
-            let known = self
-              .session(sid)?
-              .levels
-              .get("levels")
-              .and_then(Value::as_array)
-              .is_some_and(|levels| levels.iter().any(|level| level == value));
-            if !known {
-              return Err(invalid("unknown thinking level"));
-            }
-            let command = json!({"type": "set_thinking_level", "level": value});
-            (command, Then::Options { editor: id.clone() })
-          }
-          _ => return Err(invalid("unknown config option")),
-        };
-        self.session(sid)?;
-        self.ensure_running(sid)?;
-        self.pi(sid, command, then)?;
-        Ok(None)
-      }
+      "session/set_config_option" => self.on_config_option(id, params),
       // opencode's extension for steering a running turn
       "_session/steering" => {
         let sid = str_param(params, "sessionId")?;
@@ -675,6 +745,46 @@ impl Agent {
         message: format!("unknown method {method}"),
       }),
     }
+  }
+
+  fn on_config_option(
+    &mut self,
+    id: &Value,
+    params: &Value,
+  ) -> Result<Option<Value>, RpcError> {
+    let sid = str_param(params, "sessionId")?;
+    let value = str_param(params, "value")?;
+    let (command, then) = match str_param(params, "configId")? {
+      "model" => {
+        let (provider, model) = value
+          .split_once('/')
+          .ok_or_else(|| invalid("unknown model"))?;
+        let command = json!({"type": "set_model", "provider": provider, "modelId": model});
+        let then = Then::SetModel {
+          editor: id.clone(),
+          value: value.to_owned(),
+        };
+        (command, then)
+      }
+      "thought_level" => {
+        let known = self
+          .session(sid)?
+          .levels
+          .get("levels")
+          .and_then(Value::as_array)
+          .is_some_and(|levels| levels.iter().any(|level| level == value));
+        if !known {
+          return Err(invalid("unknown thinking level"));
+        }
+        let command = json!({"type": "set_thinking_level", "level": value});
+        (command, Then::Options { editor: id.clone() })
+      }
+      _ => return Err(invalid("unknown config option")),
+    };
+    self.session(sid)?;
+    self.ensure_running(sid)?;
+    self.pi(sid, command, then)?;
+    Ok(None)
   }
 
   /// Requests about pi's saved sessions, which look them up with `sessions.mjs` first (pi
@@ -759,6 +869,39 @@ impl Agent {
     }
   }
 
+  fn remember_children(
+    &mut self,
+    sid: &str,
+    data: &Value,
+  ) {
+    let max = session::max_child(data, sid);
+    if max > 0
+      && let Some(session) = self.sessions.get_mut(sid)
+    {
+      session.next_child = session.next_child.max(max);
+    }
+    for message in data
+      .get("messages")
+      .and_then(Value::as_array)
+      .into_iter()
+      .flatten()
+    {
+      let Some(child) = message
+        .pointer("/details/sessionId")
+        .and_then(Value::as_str)
+      else {
+        continue;
+      };
+      if session::is_child_of(sid, child)
+        && !self.sessions.contains_key(child)
+        && let Some(parent) = self.sessions.get(sid)
+      {
+        let child_session = Session::child(parent, sid, None);
+        self.sessions.insert(child.to_owned(), child_session);
+      }
+    }
+  }
+
   /// Starts a session's pi (replacing any open session with the id) and sends it the
   /// first command of opening the session. A fork copies the session file `fork_from`.
   fn open(
@@ -772,7 +915,13 @@ impl Agent {
     let cwd = cwd_param(params)?;
     let directories = directories_param(params)?;
     self.close(sid);
-    let session = Session::new(cwd, directories, params.get("mcpServers"), fork_from);
+    let session = Session::new(
+      cwd,
+      directories,
+      params.get("mcpServers"),
+      fork_from,
+      self.subagents,
+    );
     self.sessions.insert(sid.to_owned(), session);
     let started = self
       .ensure_running(sid)
@@ -788,13 +937,60 @@ impl Agent {
     &mut self,
     sid: &str,
   ) {
-    let Some(session) = self.sessions.get_mut(sid) else {
+    let Some(session) = self.sessions.get(sid) else {
       return;
     };
-    if session.prompt.is_none() {
+    let is_child = session.parent.is_some();
+    if is_child {
+      let active = session.work.is_some() && (session.prompt.is_some() || session.pi.is_some());
+      if !active {
+        return;
+      }
+      if let Some(session) = self.sessions.get_mut(sid) {
+        session.cancelled = true;
+      }
+      self.reject_pending(sid);
+      self.chain(sid, json!({"type": "abort"}), Then::Ignore);
       return;
     }
-    session.cancelled = true;
+    let children = self.running_children(sid);
+    if session.prompt.is_none() && children.is_empty() {
+      return;
+    }
+    if session.prompt.is_some() {
+      if let Some(session) = self.sessions.get_mut(sid) {
+        session.cancelled = true;
+      }
+      self.reject_pending(sid);
+    }
+    for child in children {
+      self.cancel_child(&child);
+    }
+    self.chain(sid, json!({"type": "abort"}), Then::Ignore);
+  }
+
+  fn cancel_child(
+    &mut self,
+    child: &str,
+  ) {
+    let active = self
+      .sessions
+      .get(child)
+      .is_some_and(|session| session.work.is_some() && session.pi.is_some());
+    if !active {
+      return;
+    }
+    if let Some(session) = self.sessions.get_mut(child) {
+      session.cancelled = true;
+    }
+    self.reject_pending(child);
+    self.chain(child, json!({"type": "abort"}), Then::Ignore);
+  }
+
+  fn reject_pending(
+    &mut self,
+    sid: &str,
+  ) {
     let pending: Vec<u64> = self
       .requests
       .iter()
@@ -812,14 +1008,49 @@ impl Agent {
         self.send_pi(sid, &response);
       }
     }
-    self.chain(sid, json!({"type": "abort"}), Then::Ignore);
   }
 
-  /// Ends a session: its prompt is cancelled and its pi stopped.
+  fn running_children(
+    &self,
+    parent: &str,
+  ) -> Vec<String> {
+    self
+      .sessions
+      .iter()
+      .filter(|(_, session)| session.parent.as_deref() == Some(parent) && session.work.is_some())
+      .map(|(id, _)| id.clone())
+      .collect()
+  }
+
+  fn descendants(
+    &self,
+    parent: &str,
+  ) -> Vec<String> {
+    self
+      .sessions
+      .iter()
+      .filter(|(_, session)| session.parent.as_deref() == Some(parent))
+      .map(|(id, _)| id.clone())
+      .collect()
+  }
+
+  /// Ends a session: its prompt is cancelled and its pi stopped, along with every
+  /// descendant session.
   fn close(
     &mut self,
     sid: &str,
   ) {
+    let children = self.descendants(sid);
+    for child in children {
+      let work = self.sessions.get_mut(&child).and_then(|s| s.work.take());
+      if let Some(work) = work {
+        self.update(
+          &work.parent,
+          &translate::subagent_idle(&child, &Ok("cancelled")),
+        );
+      }
+      self.close(&child);
+    }
     let Some(mut session) = self.sessions.remove(sid) else {
       return;
     };
@@ -827,7 +1058,10 @@ impl Agent {
       self.reply(&prompt, &json!({"stopReason": "cancelled"}));
     }
     self.fail_pending(sid, "the session was closed");
-    session::stop(session.pi.into_iter().collect());
+    if let Some(pi) = session.pi {
+      // In the background: a pi that ignores its closed stdin holds the loop for the grace period.
+      thread::spawn(move || session::stop(vec![pi]));
+    }
   }
 
   /// Fails every pi command and dialog request still open for a session.
@@ -868,13 +1102,132 @@ impl Agent {
       .take()
       .map_or_else(String::new, session::Pi::wait);
     let prompt = session.prompt.take();
+    let is_child = session.parent.is_some();
+    let work = session.work.take();
     session.tools.clear();
     let message = format!("pi exited ({status}); the next prompt restarts it");
     eprintln!("pi acp: {message}");
-    if let Some(prompt) = prompt {
-      self.reply_error(&prompt, &message);
-    }
     self.fail_pending(sid, &message);
+    if is_child {
+      if let Some(session) = self.sessions.get_mut(sid) {
+        session.cancelled = false;
+        session.last_assistant = None;
+      }
+      if let Some(work) = work {
+        let stop: Result<&'static str, String> = Err(message.clone());
+        self.update(&work.parent, &translate::subagent_idle(sid, &stop));
+        let result = json!({"ok": false, "sessionId": sid, "error": message});
+        self.send_pi(&work.parent, &subagent_response(&work.ui_id, &result));
+      }
+    } else {
+      if let Some(prompt) = prompt {
+        self.reply_error(&prompt, &message);
+      }
+      let children = self.running_children(sid);
+      for child in children {
+        self.stop_child(&child);
+        self.finish_child_stopped(
+          &child,
+          &Ok("cancelled"),
+          &json!({"ok": false, "sessionId": child, "error": "the parent session exited"}),
+        );
+      }
+    }
+  }
+
+  fn stop_child(
+    &mut self,
+    child: &str,
+  ) {
+    self.reject_pending(child);
+    self.stop_child_pi(child);
+  }
+
+  fn stop_child_pi(
+    &mut self,
+    child: &str,
+  ) {
+    let Some(session) = self.sessions.get_mut(child) else {
+      return;
+    };
+    if let Some(pi) = session.pi.take() {
+      self.next_id += 1;
+      session.generation = self.next_id;
+      thread::spawn(move || session::stop(vec![pi]));
+    }
+    session.prompt = None;
+    session.cancelled = false;
+    session.last_assistant = None;
+    session.tools.clear();
+  }
+
+  fn finish_child_stopped(
+    &mut self,
+    child: &str,
+    stop: &Result<&'static str, String>,
+    result: &Value,
+  ) {
+    let Some(work) = self.sessions.get_mut(child).and_then(|s| s.work.take()) else {
+      return;
+    };
+    self.stop_child_pi(child);
+    self.update(&work.parent, &translate::subagent_idle(child, stop));
+    if self
+      .sessions
+      .get(&work.parent)
+      .is_some_and(|session| session.pi.is_some())
+    {
+      self.send_pi(&work.parent, &subagent_response(&work.ui_id, result));
+    }
+  }
+
+  fn deliver_child(
+    &mut self,
+    child: &str,
+    stop: &Result<&'static str, String>,
+    text: &str,
+    usage: Option<Value>,
+  ) {
+    let Some(work) = self.sessions.get_mut(child).and_then(|s| s.work.take()) else {
+      return;
+    };
+    self.stop_child_pi(child);
+    let result = match stop {
+      Ok("cancelled") => json!({"ok": false, "sessionId": child, "error": "cancelled by the user"}),
+      Ok(reason) => {
+        let mut result = json!({
+          "ok": true,
+          "sessionId": child,
+          "text": text,
+          "stopReason": reason,
+        });
+        if let Some(usage) = usage {
+          result["usage"] = usage;
+        }
+        result
+      }
+      Err(message) => json!({"ok": false, "sessionId": child, "error": message}),
+    };
+    self.update(&work.parent, &translate::subagent_idle(child, stop));
+    if self
+      .sessions
+      .get(&work.parent)
+      .is_some_and(|session| session.pi.is_some())
+    {
+      self.send_pi(&work.parent, &subagent_response(&work.ui_id, &result));
+    }
+  }
+
+  fn fail_subagent(
+    &mut self,
+    child: &str,
+    message: &str,
+  ) {
+    self.finish_child_stopped(
+      child,
+      &Err(message.to_owned()),
+      &json!({"ok": false, "sessionId": child, "error": message}),
+    );
   }
 
   fn on_pi(
@@ -919,6 +1272,7 @@ impl Agent {
             call: call.clone(),
             name: name.to_owned(),
             diffs,
+            session: None,
           },
         );
         self.update(sid, &call);
@@ -930,11 +1284,13 @@ impl Agent {
         };
         let tool = self.sessions.get_mut(sid).and_then(|s| s.tools.remove(id));
         let is_error = record.get("isError").and_then(Value::as_bool) == Some(true);
+        let child = tool.as_ref().and_then(|tool| tool.session.clone());
         let diffs = tool.map_or_else(Vec::new, |tool| tool.diffs);
-        self.update(
-          sid,
-          &translate::tool_end(id, record.get("result"), is_error, &diffs),
-        );
+        let mut end = translate::tool_end(id, record.get("result"), is_error, &diffs);
+        if self.subagents {
+          translate::with_session_ref(&mut end, child.as_deref());
+        }
+        self.update(sid, &end);
       }
       Some("session_info_changed") => self.update(sid, &translate::session_info(record)),
       // Also pi's own changes, e.g. a new model clamping the level; none before the
@@ -968,6 +1324,31 @@ impl Agent {
     let Some(session) = self.sessions.get_mut(sid) else {
       return;
     };
+    if session.parent.is_some() {
+      if session.work.is_none() {
+        return;
+      }
+      let stop = translate::stop_reason(
+        session.cancelled || aborted,
+        session.last_assistant.as_ref(),
+      );
+      let text = session
+        .last_assistant
+        .as_ref()
+        .map_or_default(translate::assistant_text);
+      session.cancelled = false;
+      session.prompt = None;
+      self.chain(
+        sid,
+        json!({"type": "get_session_stats"}),
+        Then::ChildStats {
+          child: sid.to_owned(),
+          stop,
+          text,
+        },
+      );
+      return;
+    }
     let Some(prompt) = session.prompt.take() else {
       return;
     };
@@ -982,6 +1363,97 @@ impl Agent {
       Err(message) => self.reply_error(&prompt, &message),
     }
     self.chain(sid, json!({"type": "get_session_stats"}), Then::Stats);
+  }
+
+  fn replay_open(
+    &mut self,
+    sid: &str,
+    editor: Value,
+    data: &Value,
+    replay: bool,
+  ) {
+    self.remember_children(sid, data);
+    if replay && let Some(session) = self.sessions.get(sid) {
+      for update in translate::replay(data, &session.cwd, self.subagents) {
+        self.update(sid, &update);
+      }
+    }
+    let then = Then::Models { editor, load: true };
+    self.chain(sid, json!({"type": "get_available_models"}), then);
+  }
+
+  fn on_pi_failed(
+    &mut self,
+    then: Then,
+    error: &str,
+  ) {
+    match then {
+      Then::ChildState { child } | Then::ChildPrompt { child } => {
+        self.fail_subagent(&child, error);
+      }
+      Then::ChildStats { child, stop, text } => {
+        self.deliver_child(&child, &stop, &text, None);
+      }
+      Then::Models { .. } | Then::Levels { .. } | Then::Prompt => {}
+      other => match other.editor() {
+        Some(editor) => self.reply_error(editor, error),
+        None => eprintln!("pi acp: {error}"),
+      },
+    }
+  }
+
+  fn on_child_response(
+    &mut self,
+    then: Then,
+    data: &Value,
+  ) -> Option<Then> {
+    match then {
+      Then::ChildState { child } => {
+        let modeled = data
+          .get("model")
+          .and_then(translate::model_value)
+          .unwrap_or_default();
+        let thought = data
+          .get("thinkingLevel")
+          .and_then(Value::as_str)
+          .unwrap_or_default();
+        let options = translate::child_config_options(&modeled, thought);
+        let session = self.sessions.get_mut(&child)?;
+        session.model = modeled;
+        thought.clone_into(&mut session.thought);
+        let parent = session.parent.clone()?;
+        let task = session.work.as_ref()?.task.clone();
+        if !options.is_empty() {
+          self.update(
+            &child,
+            &json!({"sessionUpdate": "config_option_update", "configOptions": options}),
+          );
+        }
+        self.next_id += 1;
+        let message_id = format!("msg-{}", self.next_id);
+        self.update(
+          &child,
+          &translate::session_message(&parent, &child, &message_id, &task),
+        );
+        self.chain(
+          &child,
+          json!({"type": "prompt", "message": task}),
+          Then::ChildPrompt {
+            child: child.clone(),
+          },
+        );
+        None
+      }
+      Then::ChildPrompt { .. } => None,
+      Then::ChildStats { child, stop, text } => {
+        let usage = self.sessions.get(&child).and_then(|session| {
+          translate::usage_record(data, &session.model, session.last_assistant.as_ref())
+        });
+        self.deliver_child(&child, &stop, &text, usage);
+        None
+      }
+      then => Some(then),
+    }
   }
 
   fn on_pi_response(
@@ -1002,23 +1474,17 @@ impl Agent {
         Then::Models { .. } | Then::Levels { .. } | Then::Prompt
       )
     {
-      match then.editor() {
-        Some(editor) => self.reply_error(editor, error),
-        None => eprintln!("pi acp: {error}"),
-      }
+      self.on_pi_failed(then, error);
       return;
     }
+    let Some(then) = self.on_child_response(then, data) else {
+      return;
+    };
     let Some(session) = self.sessions.get_mut(sid) else {
       return;
     };
     match then {
-      Then::Replay { editor } => {
-        for update in translate::replay(data, &session.cwd) {
-          self.update(sid, &update);
-        }
-        let then = Then::Models { editor, load: true };
-        self.chain(sid, json!({"type": "get_available_models"}), then);
-      }
+      Then::Replay { editor, replay } => self.replay_open(sid, editor, data, replay),
       Then::Models { editor, load } => {
         // Without models (e.g. nothing logged in yet) the session still opens
         session.models = data.clone();
@@ -1087,7 +1553,10 @@ impl Agent {
           self.update(sid, &update);
         }
       }
-      Then::Ignore => {}
+      Then::ChildState { .. }
+      | Then::ChildPrompt { .. }
+      | Then::ChildStats { .. }
+      | Then::Ignore => {}
     }
   }
 
@@ -1098,6 +1567,13 @@ impl Agent {
   ) {
     let field = |key: &str| record.get(key).and_then(Value::as_str);
     let ui_id = record.get("id").unwrap_or(&Value::Null);
+    if let Some(payload) = field("title")
+      .and_then(|title| title.strip_prefix(SUBAGENT))
+      .filter(|_| field("method") == Some("input"))
+    {
+      self.on_subagent(sid, ui_id, payload);
+      return;
+    }
     let tool_call = field("title")
       .and_then(|title| title.strip_prefix(PERMISSION))
       .filter(|_| field("method") == Some("select"));
@@ -1105,16 +1581,25 @@ impl Agent {
       self.on_dialog(sid, record);
       return;
     };
-    let Some(session) = self.sessions.get_mut(sid) else {
+    let Some(session) = self.sessions.get(sid) else {
       return;
     };
+    let root = session.parent.clone().unwrap_or_else(|| sid.to_owned());
+    let mode = self
+      .sessions
+      .get(&root)
+      .map_or(session.mode, |root| root.mode);
+    let always = self
+      .sessions
+      .get(&root)
+      .map_or(&session.always, |root| &root.always);
     let tool = session.tools.get(tool_call);
     let name = tool.map_or_else(String::new, |t| t.name.clone());
     let inside = tool
       .and_then(|t| t.call.pointer("/rawInput/path"))
       .and_then(Value::as_str)
       .is_none_or(|path| permission::inside(path, &session.cwd, &session.directories));
-    if let Some(allow) = permission::decide(session.mode, &name, inside, &session.always) {
+    if let Some(allow) = permission::decide(mode, &name, inside, always) {
       self.send_pi(sid, &permission_response(ui_id, allow));
       return;
     }
@@ -1129,6 +1614,150 @@ impl Agent {
       Kind::Permission { tool: name },
       "session/request_permission",
       &params,
+    );
+  }
+
+  fn choose_child(
+    &mut self,
+    sid: &str,
+    session_id: Option<&str>,
+    title: Option<&str>,
+    task: &str,
+  ) -> Result<String, &'static str> {
+    if self.running_children(sid).len() >= MAX_CHILDREN {
+      return Err("too many running subagents");
+    }
+    if let Some(wanted) = session_id {
+      let Some(child) = self
+        .sessions
+        .get(wanted)
+        .filter(|session| session.parent.as_deref() == Some(sid))
+      else {
+        return Err("unknown subagent session");
+      };
+      if child.work.is_some() {
+        return Err("that subagent is already running");
+      }
+      return Ok(wanted.to_owned());
+    }
+    let n = self
+      .sessions
+      .get(sid)
+      .map_or(0, |session| session.next_child)
+      .saturating_add(1);
+    if let Some(parent) = self.sessions.get_mut(sid) {
+      parent.next_child = n;
+    }
+    let child = session::child_id(sid, n);
+    let name = child_name(title, task);
+    let Some(parent) = self.sessions.get(sid) else {
+      return Err("unknown session");
+    };
+    let child_session = Session::child(parent, sid, Some(name));
+    self.sessions.insert(child.clone(), child_session);
+    Ok(child)
+  }
+
+  fn prepare_child(
+    &mut self,
+    sid: &str,
+    child: &str,
+    ui_id: &Value,
+    task: &str,
+  ) {
+    let Some(parent) = self.sessions.get(sid) else {
+      return;
+    };
+    let model = parent.model.clone();
+    let thought = parent.thought.clone();
+    if let Some(session) = self.sessions.get_mut(child) {
+      session.work = Some(session::Work {
+        parent: sid.to_owned(),
+        ui_id: ui_id.clone(),
+        task: task.to_owned(),
+      });
+      session.model = model;
+      session.thought = thought;
+    }
+  }
+
+  fn on_subagent(
+    &mut self,
+    sid: &str,
+    ui_id: &Value,
+    payload: &str,
+  ) {
+    let refuse = |this: &mut Agent, message: &str| {
+      this.send_pi(
+        sid,
+        &subagent_response(ui_id, &json!({"ok": false, "error": message})),
+      );
+    };
+    let Some(dialog) = SubagentDialog::parse(payload) else {
+      refuse(self, "invalid subagent request");
+      return;
+    };
+    if !self.subagents
+      || self
+        .sessions
+        .get(sid)
+        .is_none_or(|session| session.parent.is_some())
+    {
+      refuse(self, "subagents are not supported");
+      return;
+    }
+    let child = match self.choose_child(
+      sid,
+      dialog.session.as_deref(),
+      dialog.title.as_deref(),
+      &dialog.task,
+    ) {
+      Ok(child) => child,
+      Err(message) => {
+        refuse(self, message);
+        return;
+      }
+    };
+    let title = dialog.title.clone().or_else(|| {
+      self
+        .sessions
+        .get(&child)
+        .and_then(|session| session.name.as_deref())
+        .map(|name| name.strip_prefix("subagent: ").unwrap_or(name).to_owned())
+    });
+    self.update(
+      sid,
+      &translate::subagent_update(
+        &child,
+        title.as_deref(),
+        dialog.description.as_deref(),
+        true,
+      ),
+    );
+    self.prepare_child(sid, &child, ui_id, &dialog.task);
+    let referenced = self
+      .sessions
+      .get_mut(sid)
+      .and_then(|parent| parent.tools.get_mut(&dialog.tool_call))
+      .map(|tool| {
+        tool.session = Some(child.clone());
+        tool.call.clone()
+      });
+    if let Some(mut call) = referenced {
+      call["sessionUpdate"] = json!("tool_call_update");
+      translate::with_session_ref(&mut call, Some(&child));
+      self.update(sid, &call);
+    }
+    if let Err(e) = self.ensure_running(&child) {
+      self.fail_subagent(&child, &format!("{e:#}"));
+      return;
+    }
+    self.chain(
+      &child,
+      json!({"type": "get_state"}),
+      Then::ChildState {
+        child: child.clone(),
+      },
     );
   }
 
@@ -1187,8 +1816,15 @@ impl Agent {
     let response = match request.kind {
       Kind::Permission { tool } => {
         let (allow, always) = permission::answer(result);
-        if always && let Some(session) = self.sessions.get_mut(&request.session) {
-          session.always.insert(tool, allow);
+        if always {
+          let root = self
+            .sessions
+            .get(&request.session)
+            .and_then(|s| s.parent.clone())
+            .unwrap_or_else(|| request.session.clone());
+          if let Some(session) = self.sessions.get_mut(&root) {
+            session.always.insert(tool, allow);
+          }
         }
         permission_response(&request.ui_id, allow)
       }
@@ -1263,6 +1899,16 @@ fn initialize(params: &Value) -> Value {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn keeps_children_to_their_parent() {
+    assert!(restricted_method("session/prompt"));
+    assert!(restricted_method("session/close"));
+    assert!(!restricted_method("session/cancel"));
+    assert!(!restricted_method("session/list"));
+    assert_eq!(child_name(Some(" Scout\n "), "task"), "subagent: Scout");
+    assert_eq!(child_name(None, "look  around"), "subagent: look around");
+  }
 
   #[test]
   fn offers_terminal_login_only_when_supported() {

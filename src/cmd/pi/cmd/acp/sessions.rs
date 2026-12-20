@@ -92,7 +92,7 @@ fn info(session: &Value) -> Option<Value> {
       .and_then(Value::as_str)
       .filter(|text| !text.trim().is_empty())
   };
-  let id = text("id").filter(|id| session::valid_id(id))?;
+  let id = text("id").filter(|id| session::valid_id(id) && !session::is_child(id))?;
   let mut info = json!({"sessionId": id, "cwd": text("cwd")?});
   if let Some(name) = text("name") {
     info["title"] = json!(clean_title(name));
@@ -152,6 +152,7 @@ mod tests {
       {"id": "s3", "cwd": "/p", "firstMessage": " "},
       {"id": "s4", "cwd": ""},
       {"id": "../x", "cwd": "/p"},
+      {"id": "s1.sub1", "cwd": "/p", "name": "child"},
     ]);
     let infos = page(&sessions, 0)["sessions"].clone();
     assert_eq!(

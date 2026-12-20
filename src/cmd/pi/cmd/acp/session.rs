@@ -33,11 +33,19 @@ pub struct Session {
   /// The editor's additional folders; pi's tools reach any path, these only steer the model
   /// and `accept-edits`.
   pub directories: Vec<PathBuf>,
-  /// `PB_ACP_CONFIG` for the extension: the editor's MCP servers in pi's shape and the
-  /// additional folders.
-  pub config: String,
+  /// `PB_ACP_CONFIG` for the extension: the editor's MCP servers in pi's shape, the
+  /// additional folders and whether subagents are enabled.
+  pub config: Value,
   /// The session file a new fork copies, used by its first spawn only.
   pub fork_from: Option<String>,
+  /// The parent session id of a subagent child.
+  pub parent: Option<String>,
+  /// The `--name` of a new child, used by its first spawn only.
+  pub name: Option<String>,
+  /// The next child number for `<id>.sub<n>`.
+  pub next_child: u32,
+  /// The subagent work this child is doing for its parent.
+  pub work: Option<Work>,
   pub mode: Mode,
   pub pi: Option<Pi>,
   /// Tells this pi's events apart from those of an earlier one, of this or a closed
@@ -62,6 +70,15 @@ pub struct Tool {
   pub call: Value,
   pub name: String,
   pub diffs: Vec<Value>,
+  /// The child session a `subagent` tool call works on.
+  pub session: Option<String>,
+}
+
+/// A child session running a task for its parent's `subagent` tool call.
+pub struct Work {
+  pub parent: String,
+  pub ui_id: Value,
+  pub task: String,
 }
 
 pub struct Pi {
@@ -75,16 +92,22 @@ impl Session {
     directories: Vec<PathBuf>,
     mcp_servers: Option<&Value>,
     fork_from: Option<String>,
+    subagents: bool,
   ) -> Session {
     let config = json!({
       "mcpServers": mcp_servers_for_pi(mcp_servers),
       "directories": directories,
+      "subagents": subagents,
     });
     Session {
       cwd,
       directories,
-      config: config.to_string(),
+      config,
       fork_from,
+      parent: None,
+      name: None,
+      next_child: 0,
+      work: None,
       mode: Mode::Ask,
       pi: None,
       generation: 0,
@@ -100,6 +123,40 @@ impl Session {
     }
   }
 
+  /// A child session under `parent` with the same folder, MCP servers, additional
+  /// folders, mode and model, but no subagent tool of its own. `name` names a new child;
+  /// an existing one keeps its name.
+  pub fn child(
+    parent: &Session,
+    parent_id: &str,
+    name: Option<String>,
+  ) -> Session {
+    let mut config = parent.config.clone();
+    config["subagents"] = json!(false);
+    Session {
+      cwd: parent.cwd.clone(),
+      directories: parent.directories.clone(),
+      config,
+      fork_from: None,
+      parent: Some(parent_id.to_owned()),
+      name,
+      next_child: 0,
+      work: None,
+      mode: parent.mode,
+      pi: None,
+      generation: 0,
+      prompt: None,
+      cancelled: false,
+      last_assistant: None,
+      tools: HashMap::new(),
+      always: parent.always.clone(),
+      models: Value::Null,
+      model: parent.model.clone(),
+      levels: Value::Null,
+      thought: parent.thought.clone(),
+    }
+  }
+
   /// Starts pi in RPC mode for this session; its stdout records arrive as `Event::Pi`.
   pub fn spawn(
     &mut self,
@@ -109,10 +166,22 @@ impl Session {
     generation: u64,
     events: &Sender<Event>,
   ) -> anyhow::Result<()> {
+    // A child starts on its parent's model; a root session keeps the one in its file.
+    let (model, thought) = match self.parent {
+      Some(_) => (self.model.as_str(), self.thought.as_str()),
+      None => ("", ""),
+    };
     cmd
-      .args(spawn_args(id, self.fork_from.take().as_deref(), extension))
+      .args(spawn_args(
+        id,
+        self.fork_from.take().as_deref(),
+        self.name.take().as_deref(),
+        model,
+        thought,
+        extension,
+      ))
       .current_dir(&self.cwd)
-      .env("PB_ACP_CONFIG", &self.config)
+      .env("PB_ACP_CONFIG", self.config.to_string())
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .stderr(Stdio::inherit());
@@ -172,17 +241,94 @@ impl Pi {
 fn spawn_args(
   id: &str,
   fork_from: Option<&str>,
+  name: Option<&str>,
+  model: &str,
+  thought: &str,
   extension: &Path,
 ) -> Vec<OsString> {
   let mut args: Vec<OsString> = Vec::new();
   if let Some(source) = fork_from {
     args.extend(["--fork".into(), source.into()]);
   }
+  if let Some(name) = name {
+    args.extend(["--name".into(), name.into()]);
+  }
+  if let Some((provider, model)) = model.split_once('/') {
+    args.extend([
+      "--provider".into(),
+      provider.into(),
+      "--model".into(),
+      model.into(),
+    ]);
+  }
+  if !thought.is_empty() {
+    args.extend(["--thinking".into(), thought.into()]);
+  }
   for arg in ["--mode", "rpc", "--session-id", id, "--approve", "-e"] {
     args.push(arg.into());
   }
   args.push(extension.into());
   args
+}
+
+/// The id of a parent's `n`th subagent child.
+pub fn child_id(
+  parent: &str,
+  n: u32,
+) -> String {
+  format!("{parent}.sub{n}")
+}
+
+/// Whether `id` is `<parent>.sub<n>`; `session/list` leaves children out.
+pub fn is_child(id: &str) -> bool {
+  id.rsplit_once(".sub")
+    .is_some_and(|(parent, n)| !parent.is_empty() && sub_number(n).is_some())
+}
+
+/// `child` is `<parent>.sub<n>` for some number.
+pub fn child_number(
+  parent: &str,
+  child: &str,
+) -> Option<u32> {
+  sub_number(child.strip_prefix(parent)?.strip_prefix(".sub")?)
+}
+
+fn sub_number(n: &str) -> Option<u32> {
+  if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
+    return None;
+  }
+  n.parse().ok()
+}
+
+/// Whether `child` is a child of `parent` by id.
+pub fn is_child_of(
+  parent: &str,
+  child: &str,
+) -> bool {
+  child_number(parent, child).is_some()
+}
+
+/// The highest child number named by `subagent` tool results in `get_messages` output.
+pub fn max_child(
+  messages: &Value,
+  parent: &str,
+) -> u32 {
+  let mut max = 0;
+  for message in messages
+    .get("messages")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+  {
+    if let Some(child) = message
+      .pointer("/details/sessionId")
+      .and_then(Value::as_str)
+      && let Some(n) = child_number(parent, child)
+    {
+      max = max.max(n);
+    }
+  }
+  max
 }
 
 /// Closes every pi's stdin (pi's orderly shutdown), then kills those still running
@@ -328,10 +474,33 @@ mod tests {
   }
 
   #[test]
+  fn builds_and_checks_child_ids() {
+    let child = child_id("abc", 1);
+    assert_eq!(child, "abc.sub1");
+    assert!(valid_id(&child));
+    assert!(is_child(&child));
+    assert!(!is_child("notes.subtle"));
+    assert!(!is_child(".sub1"));
+    assert!(is_child_of("abc", &child));
+    assert_eq!(child_number("abc", &child), Some(1));
+    assert!(!is_child_of("abcd", &child));
+    assert!(!is_child_of("abc", "abc.sub"));
+    assert!(!is_child_of("abc", "abc.sub1.sub2"));
+    assert!(!is_child_of("abc", "abc.subx"));
+    let messages = json!({"messages": [
+      {"role": "toolResult", "details": {"sessionId": "abc.sub2"}},
+      {"role": "toolResult", "details": {"sessionId": "other.sub9"}},
+      {"role": "toolResult", "details": {"sessionId": "abc.subx"}},
+    ]});
+    assert_eq!(max_child(&messages, "abc"), 2);
+    assert_eq!(max_child(&json!({"messages": []}), "abc"), 0);
+  }
+
+  #[test]
   fn builds_spawn_args() {
     let ext = Path::new("/ext");
     assert_eq!(
-      spawn_args("new", Some("/s/old.jsonl"), ext),
+      spawn_args("new", Some("/s/old.jsonl"), None, "", "", ext),
       [
         "--fork",
         "/s/old.jsonl",
@@ -345,7 +514,21 @@ mod tests {
       ]
     );
     assert_eq!(
-      spawn_args("new", None, ext).first(),
+      spawn_args("new", None, Some("subagent: scout"), "", "", ext),
+      [
+        "--name",
+        "subagent: scout",
+        "--mode",
+        "rpc",
+        "--session-id",
+        "new",
+        "--approve",
+        "-e",
+        "/ext"
+      ]
+    );
+    assert_eq!(
+      spawn_args("new", None, None, "", "", ext).first(),
       Some(&OsString::from("--mode"))
     );
   }

@@ -1,7 +1,9 @@
 //! Pi RPC events and responses to ACP `session/update` payloads. Pure functions.
 
+use std::collections::HashMap;
 use std::path::Path;
 
+use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
@@ -149,6 +151,24 @@ pub fn stop_reason(
     ),
     _ => Ok("end_turn"),
   }
+}
+
+/// The text content of an assistant message.
+pub fn assistant_text(message: &Value) -> String {
+  let mut text = String::new();
+  for part in message
+    .get("content")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+  {
+    if part.get("type").and_then(Value::as_str) == Some("text")
+      && let Some(part) = part.get("text").and_then(Value::as_str)
+    {
+      text.push_str(part);
+    }
+  }
+  text
 }
 
 /// A `usage_update` from `get_session_stats`, when pi knows the context size.
@@ -300,11 +320,178 @@ pub fn elicitation_answer(
   response
 }
 
-/// Updates that replay a loaded conversation from `get_messages`.
+/// Announces a child session on its parent. `live` adds the cancel capability and the
+/// running state; replay sends only the labels.
+pub fn subagent_update(
+  child: &str,
+  title: Option<&str>,
+  description: Option<&str>,
+  live: bool,
+) -> Value {
+  let mut update = Map::new();
+  update.insert("sessionUpdate".into(), json!("subagent_update"));
+  update.insert("sessionId".into(), json!(child));
+  if let Some(title) = title {
+    update.insert("title".into(), json!(title));
+  }
+  if let Some(description) = description {
+    update.insert("description".into(), json!(description));
+  }
+  if live {
+    update.insert("capabilities".into(), json!({"cancel": {}}));
+    update.insert("state".into(), json!({"state": "running"}));
+  }
+  Value::Object(update)
+}
+
+/// The child's idle state on its parent: the stop reason, or `error` with the message.
+pub fn subagent_idle(
+  child: &str,
+  stop: &Result<&str, String>,
+) -> Value {
+  let state = match stop {
+    Ok(reason) => json!({"state": "idle", "stopReason": reason}),
+    Err(message) => json!({
+      "state": "idle",
+      "stopReason": "error",
+      "error": {"code": -32603, "message": message},
+    }),
+  };
+  json!({"sessionUpdate": "subagent_update", "sessionId": child, "state": state})
+}
+
+/// A message from the parent to its child, in the child's transcript.
+pub fn session_message(
+  parent: &str,
+  child: &str,
+  message_id: &str,
+  task: &str,
+) -> Value {
+  json!({
+    "sessionUpdate": "session_message",
+    "messageId": message_id,
+    "senderSessionId": parent,
+    "recipientSessionId": child,
+    "content": [{"type": "text", "text": task}],
+  })
+}
+
+/// A tool call content item linking to a child session.
+pub fn session_ref(child: &str) -> Value {
+  json!({"type": "session", "sessionId": child})
+}
+
+/// The config options of a child: each select has only its current value, since the editor
+/// cannot change a child's configuration.
+pub fn child_config_options(
+  model: &str,
+  thought: &str,
+) -> Vec<Value> {
+  let mut options = Vec::new();
+  if !model.is_empty() {
+    options.push(json!({
+      "id": "model",
+      "name": "Model",
+      "category": "model",
+      "type": "select",
+      "currentValue": model,
+      "options": [{"value": model, "name": model}],
+    }));
+  }
+  if !thought.is_empty() {
+    options.push(json!({
+      "id": "thought_level",
+      "name": "Thinking",
+      "category": "thought_level",
+      "type": "select",
+      "currentValue": thought,
+      "options": [{"value": thought, "name": thought}],
+    }));
+  }
+  options
+}
+
+/// Adds a child session reference to a tool call update's content.
+pub fn with_session_ref(
+  update: &mut Value,
+  child: Option<&str>,
+) {
+  if let Some(child) = child
+    && let Some(items) = update.get_mut("content").and_then(Value::as_array_mut)
+  {
+    items.insert(0, session_ref(child));
+  }
+}
+
+/// The `appendUsage` record for a child's `get_session_stats` result: provider and model
+/// from the last assistant message, else from the session's `<provider>/<id>` string.
+pub fn usage_record(
+  stats: &Value,
+  model: &str,
+  last: Option<&Value>,
+) -> Option<Value> {
+  let tokens = stats.get("tokens")?;
+  let cost = stats.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+  let provider = last
+    .and_then(|message| message.get("provider"))
+    .and_then(Value::as_str)
+    .map(str::to_owned)
+    .or_else(|| {
+      model
+        .split_once('/')
+        .map(|(provider, _)| provider.to_owned())
+    })?;
+  let id = last
+    .and_then(|message| message.get("model"))
+    .and_then(Value::as_str)
+    .map(str::to_owned)
+    .or_else(|| model.split_once('/').map(|(_, id)| id.to_owned()))?;
+  let number = |key: &str| tokens.get(key).and_then(Value::as_u64).unwrap_or(0);
+  Some(json!({
+    "provider": provider,
+    "model": id,
+    "usage": {
+      "input": number("input"),
+      "output": number("output"),
+      "cacheRead": number("cacheRead"),
+      "cacheWrite": number("cacheWrite"),
+      "totalTokens": number("total"),
+      "cost": {
+        "input": 0.0,
+        "output": 0.0,
+        "cacheRead": 0.0,
+        "cacheWrite": 0.0,
+        "total": cost,
+      },
+    },
+  }))
+}
+
+/// Updates that replay a loaded conversation from `get_messages`. With `subagents`, a
+/// `subagent` tool call whose result names a child announces the child before the call.
 pub fn replay(
   messages: &Value,
   cwd: &Path,
+  subagents: bool,
 ) -> Vec<Value> {
+  let mut children: HashMap<&str, &str> = HashMap::new();
+  for message in messages
+    .get("messages")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+  {
+    if message.get("role").and_then(Value::as_str) == Some("toolResult")
+      && let (Some(id), Some(child)) = (
+        message.get("toolCallId").and_then(Value::as_str),
+        message
+          .pointer("/details/sessionId")
+          .and_then(Value::as_str),
+      )
+    {
+      children.insert(id, child);
+    }
+  }
   let mut out = Vec::new();
   for message in messages
     .get("messages")
@@ -338,6 +525,18 @@ pub fn replay(
             Some("toolCall") => {
               if let (Some(id), Some(name)) = (text("id"), text("name")) {
                 let args = part.get("arguments").unwrap_or(&Value::Null);
+                if subagents
+                  && name == "subagent"
+                  && let Some(child) = children.get(id)
+                {
+                  let label = |key: &str| args.get(key).and_then(Value::as_str);
+                  out.push(subagent_update(
+                    child,
+                    label("title"),
+                    label("description"),
+                    false,
+                  ));
+                }
                 out.push(tool_call(id, name, args, cwd, &[]));
               }
             }
@@ -348,7 +547,14 @@ pub fn replay(
       Some("toolResult") => {
         if let Some(id) = message.get("toolCallId").and_then(Value::as_str) {
           let is_error = message.get("isError").and_then(Value::as_bool) == Some(true);
-          out.push(tool_end(id, Some(message), is_error, &[]));
+          let mut end = tool_end(id, Some(message), is_error, &[]);
+          if subagents
+            && let Some(child) = children.get(id)
+            && let Some(items) = end.get_mut("content").and_then(Value::as_array_mut)
+          {
+            items.insert(0, session_ref(child));
+          }
+          out.push(end);
         }
       }
       _ => {}
@@ -564,7 +770,7 @@ mod tests {
       {"role": "toolResult", "toolCallId": "c1", "toolName": "ls", "content": [{"type": "text", "text": "x"}], "isError": false},
       {"role": "custom"},
     ]});
-    let kinds: Vec<Value> = replay(&messages, Path::new("/p"))
+    let kinds: Vec<Value> = replay(&messages, Path::new("/p"), false)
       .iter()
       .map(|u| u["sessionUpdate"].clone())
       .collect();
@@ -578,5 +784,138 @@ mod tests {
         "tool_call_update"
       ]
     );
+  }
+
+  #[test]
+  fn builds_subagent_updates() {
+    let announced = subagent_update("s1.sub1", Some("Scout"), Some("Looks around"), true);
+    assert_eq!(
+      announced,
+      json!({
+        "sessionUpdate": "subagent_update",
+        "sessionId": "s1.sub1",
+        "title": "Scout",
+        "description": "Looks around",
+        "capabilities": {"cancel": {}},
+        "state": {"state": "running"},
+      })
+    );
+    let replayed = subagent_update("s1.sub1", Some("Scout"), None, false);
+    assert_eq!(
+      replayed,
+      json!({"sessionUpdate": "subagent_update", "sessionId": "s1.sub1", "title": "Scout"})
+    );
+    assert_eq!(
+      subagent_idle("s1.sub1", &Ok("end_turn")),
+      json!({
+        "sessionUpdate": "subagent_update",
+        "sessionId": "s1.sub1",
+        "state": {"state": "idle", "stopReason": "end_turn"},
+      })
+    );
+    let failed = subagent_idle("s1.sub1", &Err("boom".to_owned()));
+    assert_eq!(failed["state"]["stopReason"], "error");
+    assert_eq!(failed["state"]["error"]["message"], "boom");
+  }
+
+  #[test]
+  fn builds_messages_and_session_refs() {
+    assert_eq!(
+      session_message("s1", "s1.sub1", "m1", "do it"),
+      json!({
+        "sessionUpdate": "session_message",
+        "messageId": "m1",
+        "senderSessionId": "s1",
+        "recipientSessionId": "s1.sub1",
+        "content": [{"type": "text", "text": "do it"}],
+      })
+    );
+    assert_eq!(
+      session_ref("s1.sub1"),
+      json!({"type": "session", "sessionId": "s1.sub1"})
+    );
+    let options = child_config_options("p/m", "high");
+    assert_eq!(
+      options[0]["options"],
+      json!([{"value": "p/m", "name": "p/m"}])
+    );
+    assert_eq!(
+      options[1]["options"],
+      json!([{"value": "high", "name": "high"}])
+    );
+    assert_eq!(child_config_options("", ""), Vec::<Value>::new());
+  }
+
+  #[test]
+  fn replays_subagent_associations() {
+    let messages = json!({"messages": [
+      {"role": "assistant", "content": [
+        {"type": "toolCall", "id": "c1", "name": "subagent", "arguments": {"task": "hi", "title": "Scout", "description": "Looks"}},
+      ]},
+      {"role": "toolResult", "toolCallId": "c1", "content": [{"type": "text", "text": "done"}], "details": {"sessionId": "s1.sub1"}},
+    ]});
+    let with = replay(&messages, Path::new("/p"), true);
+    assert_eq!(with.len(), 3);
+    assert_eq!(with[0]["sessionUpdate"], "subagent_update");
+    assert_eq!(with[0]["sessionId"], "s1.sub1");
+    assert_eq!(with[0]["title"], "Scout");
+    assert_eq!(with[0].get("capabilities"), None);
+    assert_eq!(with[1]["sessionUpdate"], "tool_call");
+    assert_eq!(with[2]["sessionUpdate"], "tool_call_update");
+    assert_eq!(
+      with[2]["content"],
+      json!([
+        {"type": "session", "sessionId": "s1.sub1"},
+        {"type": "content", "content": {"type": "text", "text": "done"}},
+      ])
+    );
+
+    let without = replay(&messages, Path::new("/p"), false);
+    assert_eq!(without.len(), 2);
+    assert_eq!(without[0]["sessionUpdate"], "tool_call");
+    assert_eq!(
+      without[1]["content"],
+      json!([{"type": "content", "content": {"type": "text", "text": "done"}}])
+    );
+  }
+
+  #[test]
+  fn builds_usage_records_and_tool_refs() {
+    let stats = json!({"tokens": {"input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1, "total": 18}, "cost": 0.25});
+    let last = json!({"provider": "p", "model": "m"});
+    assert_eq!(
+      usage_record(&stats, "", Some(&last)),
+      Some(json!({
+        "provider": "p",
+        "model": "m",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "cacheRead": 2,
+          "cacheWrite": 1,
+          "totalTokens": 18,
+          "cost": {"input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.25},
+        },
+      }))
+    );
+    assert_eq!(
+      usage_record(&stats, "q/m", None).map(|u| (u["provider"].clone(), u["model"].clone())),
+      Some((json!("q"), json!("m")))
+    );
+    assert_eq!(usage_record(&json!({}), "q/m", None), None);
+    let mut end = json!({"sessionUpdate": "tool_call_update", "content": [{"type": "content"}]});
+    with_session_ref(&mut end, Some("s.sub1"));
+    assert_eq!(
+      end["content"][0],
+      json!({"type": "session", "sessionId": "s.sub1"})
+    );
+    with_session_ref(&mut end, None);
+    assert_eq!(end["content"].as_array().map(Vec::len), Some(2));
+  }
+  #[test]
+  fn reads_assistant_text() {
+    let message = json!({"role": "assistant", "content": [{"type": "thinking", "thinking": "x"}, {"type": "text", "text": "a"}, {"type": "text", "text": "b"}]});
+    assert_eq!(assistant_text(&message), "ab");
+    assert_eq!(assistant_text(&json!({"content": []})), "");
   }
 }
