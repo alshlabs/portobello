@@ -25,8 +25,10 @@ curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/po
 # MacOS ARM64
 curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/portobello-macos-arm64.tar.gz | tar -xvzf - -C "$HOME/.local/portobello"
 
-# Add portobello to PATH
+# If not already, add local/bin to PATH
 export PATH="$HOME/.local/bin:$PATH"
+
+# Link portobello there
 ln -sr "$HOME/.local/portobello/portobello" "$HOME/.local/bin/portobello"
 
 # Link the tools you use by name
@@ -40,6 +42,9 @@ pi
 dsh
 opencode
 claude
+
+# Self Update
+portobllo update
 ```
 
 Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
