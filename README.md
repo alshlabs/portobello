@@ -25,10 +25,6 @@ curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/po
 # MacOS ARM64
 curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/portobello-macos-arm64.tar.gz | tar -xvzf - -C "$HOME/.local/portobello"
 
-# Optionally, change the directory that tools are installed to
-# By default, they are installed next to the executable
-export PORTOBELLO_HOME="$HOME/.local/portobello"
-
 # Add portobello to PATH
 export PATH="$HOME/.local/bin:$PATH"
 ln -sr "$HOME/.local/portobello/portobello" "$HOME/.local/bin/portobello"
