@@ -1,4 +1,5 @@
 mod cmd;
+mod platform;
 
 use clap::Parser;
 use clap::Subcommand;
@@ -12,7 +13,7 @@ struct Command {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-  /// Update the binary to the latest release
+  /// Run pi with its own portable Node.js (all arguments are forwarded to pi)
   #[clap(name = "pi")]
   Pi(cmd::pi::PiCommand),
 
