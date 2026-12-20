@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::hash::BuildHasher;
 use std::hash::RandomState;
 use std::io::BufReader;
@@ -29,11 +30,18 @@ const GRACE: Duration = Duration::from_secs(3);
 /// One editor session and the pi child that serves it.
 pub struct Session {
   pub cwd: PathBuf,
-  /// `PB_ACP_CONFIG` for the extension: the editor's MCP servers in pi's shape.
+  /// The editor's additional folders; pi's tools reach any path, these only steer the model
+  /// and `accept-edits`.
+  pub directories: Vec<PathBuf>,
+  /// `PB_ACP_CONFIG` for the extension: the editor's MCP servers in pi's shape and the
+  /// additional folders.
   pub config: String,
+  /// The session file a new fork copies, used by its first spawn only.
+  pub fork_from: Option<String>,
   pub mode: Mode,
   pub pi: Option<Pi>,
-  /// Tells this pi's events apart from those of an earlier, crashed one.
+  /// Tells this pi's events apart from those of an earlier one, of this or a closed
+  /// session with the same id; unique per `pi acp` process.
   pub generation: u64,
   /// The editor's request id of the running `session/prompt`.
   pub prompt: Option<Value>,
@@ -44,6 +52,9 @@ pub struct Session {
   pub always: HashMap<String, bool>,
   pub models: Value,
   pub model: String,
+  pub levels: Value,
+  /// The thinking level; empty until the session has opened.
+  pub thought: String,
 }
 
 pub struct Tool {
@@ -61,11 +72,19 @@ pub struct Pi {
 impl Session {
   pub fn new(
     cwd: PathBuf,
+    directories: Vec<PathBuf>,
     mcp_servers: Option<&Value>,
+    fork_from: Option<String>,
   ) -> Session {
+    let config = json!({
+      "mcpServers": mcp_servers_for_pi(mcp_servers),
+      "directories": directories,
+    });
     Session {
       cwd,
-      config: json!({"mcpServers": mcp_servers_for_pi(mcp_servers)}).to_string(),
+      directories,
+      config: config.to_string(),
+      fork_from,
       mode: Mode::Ask,
       pi: None,
       generation: 0,
@@ -76,6 +95,8 @@ impl Session {
       always: HashMap::new(),
       models: Value::Null,
       model: String::new(),
+      levels: Value::Null,
+      thought: String::new(),
     }
   }
 
@@ -85,11 +106,11 @@ impl Session {
     mut cmd: Command,
     id: &str,
     extension: &Path,
+    generation: u64,
     events: &Sender<Event>,
   ) -> anyhow::Result<()> {
     cmd
-      .args(["--mode", "rpc", "--session-id", id, "--approve", "-e"])
-      .arg(extension)
+      .args(spawn_args(id, self.fork_from.take().as_deref(), extension))
       .current_dir(&self.cwd)
       .env("PB_ACP_CONFIG", &self.config)
       .stdin(Stdio::piped())
@@ -100,8 +121,7 @@ impl Session {
       anyhow::bail!("pi started without piped stdio");
     };
 
-    self.generation = self.generation.wrapping_add(1);
-    let generation = self.generation;
+    self.generation = generation;
     let session = id.to_owned();
     let events = events.clone();
     thread::spawn(move || {
@@ -146,6 +166,23 @@ impl Pi {
       Err(e) => e.to_string(),
     }
   }
+}
+
+/// Pi's arguments for a session; a fork copies `fork_from` into the new session `id`.
+fn spawn_args(
+  id: &str,
+  fork_from: Option<&str>,
+  extension: &Path,
+) -> Vec<OsString> {
+  let mut args: Vec<OsString> = Vec::new();
+  if let Some(source) = fork_from {
+    args.extend(["--fork".into(), source.into()]);
+  }
+  for arg in ["--mode", "rpc", "--session-id", id, "--approve", "-e"] {
+    args.push(arg.into());
+  }
+  args.push(extension.into());
+  args
 }
 
 /// Closes every pi's stdin (pi's orderly shutdown), then kills those still running
@@ -288,6 +325,29 @@ mod tests {
     for bad in ["", "-a", "a-", "../a", "a/b", "a b", ".a", &"a".repeat(129)] {
       assert!(!valid_id(bad), "{bad}");
     }
+  }
+
+  #[test]
+  fn builds_spawn_args() {
+    let ext = Path::new("/ext");
+    assert_eq!(
+      spawn_args("new", Some("/s/old.jsonl"), ext),
+      [
+        "--fork",
+        "/s/old.jsonl",
+        "--mode",
+        "rpc",
+        "--session-id",
+        "new",
+        "--approve",
+        "-e",
+        "/ext"
+      ]
+    );
+    assert_eq!(
+      spawn_args("new", None, ext).first(),
+      Some(&OsString::from("--mode"))
+    );
   }
 
   #[test]

@@ -110,8 +110,9 @@ mod tests {
   use super::*;
 
   #[test]
-  fn embeds_the_entry_point() {
+  fn embeds_the_entry_point_and_session_helper() {
     assert!(EXTENSION.get_file("index.ts").is_some());
+    assert!(EXTENSION.get_file("sessions.mjs").is_some());
   }
 
   #[test]

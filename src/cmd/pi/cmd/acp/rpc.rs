@@ -9,6 +9,7 @@ pub const PARSE_ERROR: i64 = -32700;
 pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 pub const INTERNAL_ERROR: i64 = -32603;
+pub const RESOURCE_NOT_FOUND: i64 = -32002;
 
 /// Reads one JSONL record into `buf`, splitting only on LF and dropping a trailing CR.
 /// Pi requires this: U+2028 and U+2029 are valid inside its JSON strings.

@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::io::Read;
+use std::path::Component;
 use std::path::Path;
+use std::path::PathBuf;
 
 use serde_json::Value;
 use serde_json::json;
@@ -51,21 +53,57 @@ impl Mode {
 }
 
 /// Whether a tool call may run (`Some(true)`), is rejected (`Some(false)`), or needs the
-/// user (`None`). Reads and searches never ask; `always` holds "always" answers by tool name.
+/// user (`None`). Reads and searches never ask; `accept-edits` asks for edits outside the
+/// session's folders (`inside` is false); `always` holds "always" answers by tool name.
 pub fn decide(
   mode: Mode,
   tool: &str,
+  inside: bool,
   always: &HashMap<String, bool>,
 ) -> Option<bool> {
   let free = match mode {
     Mode::Full => true,
-    Mode::AcceptEdits => matches!(tool, "read" | "grep" | "find" | "ls" | "edit" | "write"),
+    Mode::AcceptEdits => {
+      matches!(tool, "read" | "grep" | "find" | "ls")
+        || (inside && matches!(tool, "edit" | "write"))
+    }
     Mode::Ask => matches!(tool, "read" | "grep" | "find" | "ls"),
   };
   if free {
     return Some(true);
   }
   always.get(tool).copied()
+}
+
+/// Whether a tool's `path` argument is in `cwd` or one of `roots`. Compared lexically (`..`
+/// is resolved, symlinks are not); paths pi expands from `~` count as outside.
+pub fn inside(
+  path: &str,
+  cwd: &Path,
+  roots: &[PathBuf],
+) -> bool {
+  let path = path.strip_prefix('@').unwrap_or(path);
+  if path.starts_with('~') {
+    return false;
+  }
+  let path = normalize(&cwd.join(path));
+  std::iter::once(cwd)
+    .chain(roots.iter().map(PathBuf::as_path))
+    .any(|root| path.starts_with(normalize(root)))
+}
+
+fn normalize(path: &Path) -> PathBuf {
+  let mut out = PathBuf::new();
+  for part in path.components() {
+    match part {
+      Component::ParentDir => {
+        out.pop();
+      }
+      Component::CurDir => {}
+      Component::Prefix(_) | Component::RootDir | Component::Normal(_) => out.push(part),
+    }
+  }
+  out
 }
 
 /// The options of a `session/request_permission`; the ids are ACP's option kinds.
@@ -150,22 +188,51 @@ mod tests {
   fn modes_ask_for_the_right_tools() {
     let none = HashMap::new();
     for tool in ["read", "grep", "find", "ls"] {
-      assert_eq!(decide(Mode::Ask, tool, &none), Some(true));
+      assert_eq!(decide(Mode::Ask, tool, false, &none), Some(true));
     }
     for tool in ["edit", "write", "bash", "mcp__x__y", "custom"] {
-      assert_eq!(decide(Mode::Ask, tool, &none), None, "{tool}");
-      assert_eq!(decide(Mode::Full, tool, &none), Some(true));
+      assert_eq!(decide(Mode::Ask, tool, true, &none), None, "{tool}");
+      assert_eq!(decide(Mode::Full, tool, false, &none), Some(true));
     }
-    assert_eq!(decide(Mode::AcceptEdits, "edit", &none), Some(true));
-    assert_eq!(decide(Mode::AcceptEdits, "bash", &none), None);
+    assert_eq!(decide(Mode::AcceptEdits, "edit", true, &none), Some(true));
+    assert_eq!(decide(Mode::AcceptEdits, "edit", false, &none), None);
+    assert_eq!(decide(Mode::AcceptEdits, "bash", true, &none), None);
+  }
+
+  #[test]
+  fn edits_inside_the_session_folders() {
+    let cwd = Path::new("/p/app");
+    let roots = [PathBuf::from("/p/lib")];
+    for path in [
+      "a.rs",
+      "./src/../a.rs",
+      "@a.rs",
+      "/p/app/a.rs",
+      "/p/lib/x/b.rs",
+      "../lib/c.rs",
+    ] {
+      assert!(inside(path, cwd, &roots), "{path}");
+    }
+    for path in [
+      "../other/a.rs",
+      "/p/app2/a.rs",
+      "/etc/passwd",
+      "~/a.rs",
+      "src/../../a.rs",
+    ] {
+      assert!(!inside(path, cwd, &roots), "{path}");
+    }
   }
 
   #[test]
   fn remembers_always_answers() {
     let always = HashMap::from([("bash".to_owned(), true), ("write".to_owned(), false)]);
-    assert_eq!(decide(Mode::Ask, "bash", &always), Some(true));
-    assert_eq!(decide(Mode::Ask, "write", &always), Some(false));
-    assert_eq!(decide(Mode::AcceptEdits, "write", &always), Some(true));
+    assert_eq!(decide(Mode::Ask, "bash", true, &always), Some(true));
+    assert_eq!(decide(Mode::Ask, "write", true, &always), Some(false));
+    assert_eq!(
+      decide(Mode::AcceptEdits, "write", true, &always),
+      Some(true)
+    );
     assert_eq!(
       answer(Some(
         &json!({"outcome": {"outcome": "selected", "optionId": "allow_always"}})

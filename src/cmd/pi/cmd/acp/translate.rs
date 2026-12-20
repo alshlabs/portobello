@@ -218,6 +218,88 @@ pub fn model_value(model: &Value) -> Option<String> {
   Some(format!("{provider}/{id}"))
 }
 
+/// The `thought_level` session config option from `get_available_thinking_levels`; none when
+/// the model has no choice.
+pub fn thought_option(
+  levels: &Value,
+  current: &str,
+) -> Option<Value> {
+  let options: Vec<Value> = levels
+    .get("levels")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .map(|level| json!({"value": level, "name": level}))
+    .collect();
+  if options.len() < 2 {
+    return None;
+  }
+  Some(json!({
+    "id": "thought_level",
+    "name": "Thinking",
+    "category": "thought_level",
+    "type": "select",
+    "currentValue": current,
+    "options": options,
+  }))
+}
+
+/// `elicitation/create` params (form mode) for a pi extension dialog; `None` for methods that
+/// are not dialogs. The answer is always the property `value`.
+pub fn elicitation(
+  sid: &str,
+  request: &Value,
+) -> Option<Value> {
+  let text = |key: &str| request.get(key).and_then(Value::as_str);
+  let title = text("title").unwrap_or_default();
+  let property = match text("method")? {
+    "select" => {
+      let options: Vec<&str> = request
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+      json!({"type": "string", "title": title, "enum": options})
+    }
+    "confirm" => json!({"type": "boolean", "title": title, "description": text("message")}),
+    "input" => json!({"type": "string", "title": title, "description": text("placeholder")}),
+    "editor" => json!({"type": "string", "title": title, "default": text("prefill")}),
+    _ => return None,
+  };
+  Some(json!({
+    "sessionId": sid,
+    "mode": "form",
+    "message": title,
+    "requestedSchema": {
+      "type": "object",
+      "properties": {"value": property},
+      "required": ["value"],
+    },
+  }))
+}
+
+/// The `extension_ui_response` for an editor's answer to `elicitation`. Anything but an
+/// accepted value of the right type cancels the dialog.
+pub fn elicitation_answer(
+  ui_id: &Value,
+  method: &str,
+  result: Option<&Value>,
+) -> Value {
+  let mut response = json!({"type": "extension_ui_response", "id": ui_id});
+  let value = result
+    .filter(|result| result.get("action").and_then(Value::as_str) == Some("accept"))
+    .and_then(|result| result.pointer("/content/value"));
+  match (method, value) {
+    ("confirm", Some(Value::Bool(confirmed))) => response["confirmed"] = json!(confirmed),
+    ("select" | "input" | "editor", Some(Value::String(value))) => response["value"] = json!(value),
+    _ => response["cancelled"] = json!(true),
+  }
+  response
+}
+
 /// Updates that replay a loaded conversation from `get_messages`.
 pub fn replay(
   messages: &Value,
@@ -398,6 +480,76 @@ mod tests {
       commands["availableCommands"],
       json!([{"name": "fix", "description": "Fix"}, {"name": "x", "description": ""}])
     );
+  }
+
+  #[test]
+  fn offers_thinking_levels_with_a_choice() {
+    let option = thought_option(&json!({"levels": ["off", "high"]}), "high");
+    assert_eq!(
+      option.as_ref().map(|o| o["options"].clone()),
+      Some(json!([{"value": "off", "name": "off"}, {"value": "high", "name": "high"}]))
+    );
+    assert_eq!(
+      option.map(|o| o["currentValue"].clone()),
+      Some(json!("high"))
+    );
+    assert_eq!(thought_option(&json!({"levels": ["off"]}), "off"), None);
+  }
+
+  #[test]
+  fn dialogs_become_forms() {
+    let select = json!({"method": "select", "id": "u1", "title": "Pick", "options": ["a", "b"]});
+    let form = elicitation("s1", &select);
+    assert_eq!(
+      form
+        .as_ref()
+        .map(|f| f["requestedSchema"]["properties"]["value"].clone()),
+      Some(json!({"type": "string", "title": "Pick", "enum": ["a", "b"]}))
+    );
+    assert_eq!(form.map(|f| f["sessionId"].clone()), Some(json!("s1")));
+    let confirm = elicitation(
+      "s1",
+      &json!({"method": "confirm", "title": "Sure?", "message": "It deletes"}),
+    );
+    assert_eq!(
+      confirm.map(|f| f["requestedSchema"]["properties"]["value"]["type"].clone()),
+      Some(json!("boolean"))
+    );
+    let editor = elicitation(
+      "s1",
+      &json!({"method": "editor", "title": "Edit", "prefill": "x"}),
+    );
+    assert_eq!(
+      editor.map(|f| f["requestedSchema"]["properties"]["value"]["default"].clone()),
+      Some(json!("x"))
+    );
+    assert_eq!(elicitation("s1", &json!({"method": "notify"})), None);
+  }
+
+  #[test]
+  fn answers_dialogs() {
+    let id = json!("u1");
+    let accept = |value: Value| json!({"action": "accept", "content": {"value": value}});
+    assert_eq!(
+      elicitation_answer(&id, "select", Some(&accept(json!("a")))),
+      json!({"type": "extension_ui_response", "id": "u1", "value": "a"})
+    );
+    assert_eq!(
+      elicitation_answer(&id, "confirm", Some(&accept(json!(true))))["confirmed"],
+      true
+    );
+    for (method, result) in [
+      ("input", Some(json!({"action": "decline"}))),
+      ("input", Some(accept(json!(5)))),
+      ("confirm", Some(json!({"action": "cancel"}))),
+      ("editor", None),
+    ] {
+      assert_eq!(
+        elicitation_answer(&id, method, result.as_ref())["cancelled"],
+        true,
+        "{method} {result:?}"
+      );
+    }
   }
 
   #[test]

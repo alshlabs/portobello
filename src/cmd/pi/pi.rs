@@ -23,21 +23,35 @@ pub fn ensure_installed() -> anyhow::Result<PathBuf> {
 
 /// `node <pi cli.js>`, with pi's own update check turned off.
 pub fn pi_command(node_dir: &Path) -> anyhow::Result<Command> {
-  let mut cli = nodejs::modules_dir(node_dir);
-  cli.extend(PI_PACKAGE.split('/'));
-  cli.extend(["dist", "bundle", "cli.js"]);
-  if !cli
+  let mut cmd = Command::new(nodejs::node_exe(node_dir));
+  cmd
+    .arg(package_file(node_dir, "cli.js")?)
+    .env("PI_SKIP_VERSION_CHECK", "1");
+  Ok(cmd)
+}
+
+/// Pi's bundled SDK entry point, for scripts that use pi's own session code.
+pub fn sdk_entry(node_dir: &Path) -> anyhow::Result<PathBuf> {
+  package_file(node_dir, "index.js")
+}
+
+fn package_file(
+  node_dir: &Path,
+  name: &str,
+) -> anyhow::Result<PathBuf> {
+  let mut file = nodejs::modules_dir(node_dir);
+  file.extend(PI_PACKAGE.split('/'));
+  file.extend(["dist", "bundle", name]);
+  if !file
     .try_exists()
-    .with_context(|| format!("check {}", cli.display()))?
+    .with_context(|| format!("check {}", file.display()))?
   {
     anyhow::bail!(
       "Pi is missing from {}, delete that folder to reinstall it on the next start",
       node_dir.display()
     );
   }
-  let mut cmd = Command::new(nodejs::node_exe(node_dir));
-  cmd.arg(cli).env("PI_SKIP_VERSION_CHECK", "1");
-  Ok(cmd)
+  Ok(file)
 }
 
 /// Installs Node.js into `node_dir` and Pi globally into that Node.js.
