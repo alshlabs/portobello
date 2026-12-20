@@ -19,9 +19,8 @@ curl -L --url https://github.com/alshlabs/portobello/releases/latest/download/po
 # By default, they are installed next to the executable
 export PORTOBELLO_HOME="$HOME/.local/portobello"
 
-# Add the portobello binary to your PATH
-export PATH="$HOME/.local/portobello:$PATH"
-# Or link it to a binary PATH
+# Add portobello to PATH
+export PATH="$HOME/.local/bin:$PATH"
 ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/bin/portobello"
 
 # Link the tools you use by name
