@@ -42,7 +42,11 @@ pi
 dsh
 opencode
 claude
+```
 
+## Update and Uninstall
+
+```bash
 # Self Update
 portobllo update
 
