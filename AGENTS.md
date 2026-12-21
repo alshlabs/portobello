@@ -67,7 +67,7 @@ One binary crate, `portobello`. It wraps third-party CLI tools (`pi`, `dsh`, `cl
 
 `src/platform/<name>/`: shared code with no knowledge of any one tool. Same `mod.rs` rule.
 
-- `home`: `cmd_home(name)` is `<PORTOBELLO_HOME>/<name>`. `PORTOBELLO_HOME` defaults to `<current_dir>/.portobello`. Every tool keeps its files under its own folder; the tool's own config stays where the tool puts it.
+- `home`: `cmd_home(name)` is `<PORTOBELLO_HOME>/<name>`. `PORTOBELLO_HOME` defaults to `<exe_dir>/.portobello`. Every tool keeps its files under its own folder; the tool's own config stays where the tool puts it.
 - `binstore`: versioned single-binary installs (`versions/<v>/<bin>`, `channels/<name>`), checksum-verified, atomic, garbage-collected.
 - `nodejs`: a portable Node.js with tools installed globally into it.
 - `archive`, `http`, `exec`, `target`: extraction, downloads, process replacement, OS/arch/libc detection.
