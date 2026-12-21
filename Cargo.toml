@@ -32,6 +32,7 @@ rest_pat_in_fully_bound_structs = "deny"
 multiple_crate_versions = "allow"
 
 [dependencies]
+agent-client-protocol = { version = "5", features = ["process"] }
 anyhow = "1.0.105"
 base64 = "0.23.1"
 bytes = "1.12.2"

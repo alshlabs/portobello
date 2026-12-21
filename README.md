@@ -38,6 +38,7 @@ ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/opencode"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/claude"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/lightpanda"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/chrome-devtools-mcp"
+ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/bento"
 
 # Then call them directly
 pi
@@ -46,6 +47,7 @@ opencode
 claude
 lightpanda
 chrome-devtools-mcp
+bento
 ```
 
 ## Update and Uninstall
@@ -79,3 +81,15 @@ Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
 | `lightpanda` | [Lightpanda](https://github.com/lightpanda-io/browser) headless browser (**Linux and macOS only**) | none (native) | [`.docs/lightpanda`](.docs/lightpanda/README.md) |
 | `chrome-devtools-mcp` | [chrome-devtools-mcp](https://www.npmjs.com/package/chrome-devtools-mcp) | Node.js, npm | [`.docs/chrome-devtools-mcp`](.docs/chrome-devtools-mcp/README.md) |
 | `orca`     | [Orca](https://github.com/stablyai/orca) headless server (**Linux only**) | Orca's AppImage | [`.docs/orca`](.docs/orca/README.md) |
+| `bento`    | Terminal interface for ACP harnesses (`bento tui`)                     | none                | [Bento](#bento)                  |
+
+## Bento
+
+`bento tui` is a minimal readline/printline terminal for an ACP harness. Its default harness is `pi acp`; lines read from stdin are sent as prompts, agent text is printed, and tool permission requests are answered on stdin (`y` allows once, `a` always, anything else rejects).
+
+```bash
+bento tui                                  # chat with `pi acp` in the current folder
+bento tui --harness "opencode acp"         # any ACP harness: the command is split on spaces
+```
+
+`--theme minimal` is the only theme and the default. One harness and one session run per terminal.
