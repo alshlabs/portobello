@@ -11,6 +11,7 @@
 //! Only Linux and macOS are supported; Windows returns an error.
 
 use std::ffi::OsString;
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
 
 #[cfg(not(target_os = "windows"))]
