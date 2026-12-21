@@ -23,13 +23,13 @@ pub struct ChromeDevtoolsMcpUpdateCommand {
 }
 
 pub fn main(
+  home: &Path,
   node_dir: &Path,
   envs: &[(&'static str, PathBuf)],
   args: &ChromeDevtoolsMcpUpdateCommand,
 ) -> anyhow::Result<()> {
-  let latest = latest_version(node_dir, envs)?;
-
   if args.check {
+    let latest = latest_version(node_dir, envs)?;
     match installed_version(node_dir) {
       Ok(installed) if installed == latest => println!("{PACKAGE}: {latest} (up to date)"),
       Ok(installed) => println!(
@@ -40,7 +40,19 @@ pub fn main(
     return Ok(());
   }
 
-  if !args.force {
+  install_if_needed(home, node_dir, envs, args.force)
+}
+
+/// Reinstalls Node.js and the package if npm has a newer version, or always when
+/// `force` is set.
+pub fn install_if_needed(
+  home: &Path,
+  node_dir: &Path,
+  envs: &[(&'static str, PathBuf)],
+  force: bool,
+) -> anyhow::Result<()> {
+  if !force {
+    let latest = latest_version(node_dir, envs)?;
     match installed_version(node_dir) {
       Ok(installed) if !newer(&latest, &installed) => {
         println!("{PACKAGE}: {installed} (up to date)");
@@ -50,7 +62,7 @@ pub fn main(
       Err(err) => eprintln!("Installed {PACKAGE} is unreadable ({err:#}), reinstalling {latest}"),
     }
   }
-  install(node_dir, envs)
+  install(node_dir, envs).with_context(|| format!("reinstall {}", home.display()))
 }
 
 /// Reads the version from the installed package's package.json.

@@ -49,12 +49,20 @@ chrome-devtools-mcp
 ## Update and Uninstall
 
 ```bash
-# Self Update
-portobllo update
+# Update every installed harness, then portobello itself
+portobello update
+
+# Update only portobello itself
+portobello update --self
+
+# Reinstall even when already up to date
+portobello update --force
 
 # Uninstall
 rm -rf "$HOME/.local/portobello" "$HOME/.local/bin/portobello"
 ```
+
+`update` only touches harnesses that are already installed in `$PORTOBELLO_HOME`. `upgrade`, `up` and `u` are aliases. Each harness keeps its own update command (`pi update`, `dsh portable update`, `claude update`, `opencode update`, `chrome-devtools-mcp update`, `orca update`) for updating one of them.
 
 Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
 

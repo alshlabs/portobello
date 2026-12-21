@@ -19,6 +19,7 @@
 //! - `pi acp` is an ACP agent over stdio, for editors.
 //!
 //! Pi's own update check is turned off on every launch (`PI_SKIP_VERSION_CHECK=1`).
+//! `portobello update` runs `pi update` when pi is installed.
 
 use clap::Subcommand;
 

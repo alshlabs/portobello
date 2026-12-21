@@ -8,15 +8,15 @@ use crate::platform::binstore::Store;
 pub struct ClaudeUpdateCommand {
   /// Only update (or install) this channel
   #[arg(long, value_enum)]
-  channel: Option<Channel>,
+  pub(crate) channel: Option<Channel>,
 
   /// Download again even if the channel is up to date
   #[arg(long, conflicts_with = "check")]
-  force: bool,
+  pub(crate) force: bool,
 
   /// Only report whether an update is available, without installing it
   #[arg(long)]
-  check: bool,
+  pub(crate) check: bool,
 }
 
 /// `channel` is a `--channel` given before `update`; one after it wins.

@@ -20,6 +20,7 @@
 //! (without `--force`, only when npm has a newer harness), and
 //! `dsh portable update --check` is the same as `dsh portable version`. Everything else goes to the
 //! harness, so `dsh update` would boot a profile named "update".
+//! `portobello update` runs the same update when dsh is installed.
 
 use std::ffi::OsString;
 use std::fs;
@@ -92,7 +93,7 @@ pub fn main(args: &DshCommand) -> anyhow::Result<()> {
     Target::Update { force } => {
       // a fresh install is already the latest
       if !fresh_install {
-        update(&home, &node_dir, &envs, force)?;
+        update_at(&home, &node_dir, &envs, force)?;
       }
       return Ok(());
     }
@@ -120,6 +121,22 @@ pub fn main(args: &DshCommand) -> anyhow::Result<()> {
     .envs(envs.iter().map(|(key, value)| (key, value)));
 
   match exec(&mut cmd).with_context(|| format!("run {}", node.display()))? {}
+}
+
+/// Whether dsh has been installed into `<PORTOBELLO_HOME>/dsh`.
+pub fn is_installed() -> anyhow::Result<bool> {
+  let node_dir = home::cmd_home("dsh")?.join("nodejs");
+  node_dir
+    .try_exists()
+    .with_context(|| format!("check {}", node_dir.display()))
+}
+
+/// Reinstalls Node.js LTS, the harness and pnpm if npm has a newer harness, or always
+/// when `force` is set.
+pub fn update(force: bool) -> anyhow::Result<()> {
+  let home = home::cmd_home("dsh")?;
+  let node_dir = home.join("nodejs");
+  update_at(&home, &node_dir, &envs(&home), force)
 }
 
 /// Parses `dsh portable <tool> [args...]`.
@@ -188,7 +205,7 @@ fn install(
 /// Reinstalls everything when npm has a newer harness than the installed one, or
 /// always when `force` is set. A harness that can't be read counts as out of date,
 /// so a broken install gets repaired.
-fn update(
+fn update_at(
   home: &Path,
   node_dir: &Path,
   envs: &nodejs::Envs,

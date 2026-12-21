@@ -17,7 +17,7 @@
 //! - `chrome-devtools-mcp update [--force | --check]` updates it (or only checks).
 //!   `upgrade` is the same.
 //!   An update replaces the whole Node.js install with a fresh LTS and a new global
-//!   `npm install`.
+//!   `npm install`. `portobello update` runs the same update when it is installed.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -54,7 +54,7 @@ pub fn main(args: &ChromeDevtoolsMcpCommand) -> anyhow::Result<()> {
     let update_args = update::ChromeDevtoolsMcpUpdateCommand::parse_from(
       std::iter::once(OsString::from(format!("{PACKAGE} {sub}"))).chain(args[1..].iter().cloned()),
     );
-    return update::main(&node_dir, &envs, &update_args);
+    return update::main(&home, &node_dir, &envs, &update_args);
   }
 
   let fresh_install = !node_dir
@@ -82,8 +82,24 @@ pub fn main(args: &ChromeDevtoolsMcpCommand) -> anyhow::Result<()> {
   match exec(&mut cmd).with_context(|| format!("run {}", node.display()))? {}
 }
 
+/// Whether chrome-devtools-mcp has been installed into `<PORTOBELLO_HOME>/chrome-devtools-mcp`.
+pub fn is_installed() -> anyhow::Result<bool> {
+  let node_dir = home::cmd_home(PACKAGE)?.join("nodejs");
+  node_dir
+    .try_exists()
+    .with_context(|| format!("check {}", node_dir.display()))
+}
+
+/// Reinstalls Node.js LTS and the package if npm has a newer version, or always when
+/// `force` is set.
+pub fn update(force: bool) -> anyhow::Result<()> {
+  let home = home::cmd_home(PACKAGE)?;
+  let node_dir = home.join("nodejs");
+  update::install_if_needed(&home, &node_dir, &envs(&home), force)
+}
+
 /// Keeps npm's machine-wide files in `home`.
-fn envs(home: &Path) -> Vec<(&'static str, PathBuf)> {
+pub(crate) fn envs(home: &Path) -> Vec<(&'static str, PathBuf)> {
   vec![("npm_config_cache", home.join("npm-cache"))]
 }
 

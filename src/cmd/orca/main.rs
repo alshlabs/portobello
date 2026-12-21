@@ -18,8 +18,8 @@ use std::net::IpAddr;
   name = "orca",
   arg_required_else_help = true,
   after_help = "Any other command runs Orca's CLI, e.g. `orca status` or `orca pair devices`.\n\n\
-                Orca is installed into <PORTOBELLO_HOME>/orca. Update portobello itself with \
-                `portobello upgrade`."
+                Orca is installed into <PORTOBELLO_HOME>/orca. Update portobello and every \
+                installed harness with `portobello update`."
 )]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct OrcaCommand {
@@ -84,6 +84,32 @@ pub struct ServeCommand {
 
 #[cfg(not(target_os = "linux"))]
 pub fn main(_args: &OrcaCommand) -> anyhow::Result<()> {
+  anyhow::bail!("orca is only supported on Linux")
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_installed() -> anyhow::Result<bool> {
+  use crate::platform::home;
+
+  let installer = super::install::Installer::new(home::cmd_home("orca")?);
+  installer.is_installed()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn is_installed() -> anyhow::Result<bool> {
+  Ok(false)
+}
+
+#[cfg(target_os = "linux")]
+pub fn update(force: bool) -> anyhow::Result<()> {
+  use crate::platform::home;
+
+  let installer = super::install::Installer::new(home::cmd_home("orca")?);
+  installer.update(force)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn update(_force: bool) -> anyhow::Result<()> {
   anyhow::bail!("orca is only supported on Linux")
 }
 

@@ -8,6 +8,7 @@
 //!   channel first if needed. An explicit `--channel` becomes the default.
 //! - `claude [--channel C] update [--channel C] [--force | --check]` updates (or only checks) the channel,
 //!   or every installed channel. `upgrade` is the same, matching claude's alias.
+//!   `portobello update` updates every installed channel.
 
 use std::ffi::OsString;
 use std::process::Command;
@@ -68,6 +69,24 @@ pub fn main(args: &ClaudeCommand) -> anyhow::Result<()> {
   // Claude's own updater would install a second copy under ~/.local
   cmd.args(rest).env("DISABLE_AUTOUPDATER", "1");
   match exec(&mut cmd).with_context(|| format!("run {}", bin.display()))? {}
+}
+
+/// Whether claude has been installed into `<PORTOBELLO_HOME>/claude` (any channel).
+pub fn is_installed() -> anyhow::Result<bool> {
+  let store = Store::new("claude", "claude")?;
+  Ok(!store.installed_channels()?.is_empty())
+}
+
+/// Updates every installed channel, or installs `latest` when none is. With `force`,
+/// downloads again even if up to date.
+pub fn update(force: bool) -> anyhow::Result<()> {
+  let store = Store::new("claude", "claude")?;
+  let args = update::ClaudeUpdateCommand {
+    channel: None,
+    force,
+    check: false,
+  };
+  update::main(&store, &args, None)
 }
 
 /// Takes a leading `--channel <name>` or `--channel=<name>` off args. Only the

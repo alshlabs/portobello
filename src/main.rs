@@ -37,9 +37,9 @@ enum Commands {
   #[clap(name = "chrome-devtools-mcp")]
   ChromeDevtoolsMcp(cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand),
 
-  /// Update the binary to the latest release
-  #[clap(name = "upgrade", visible_aliases = ["update", "up", "u"])]
-  Upgrade(cmd::upgrade::UpgradeCommand),
+  /// Update the installed harnesses and portobello itself
+  #[clap(name = "update", visible_aliases = ["upgrade", "up", "u"])]
+  Update(cmd::update::UpdateCommand),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -60,7 +60,7 @@ fn main() -> anyhow::Result<()> {
   }
 
   match Command::parse().command {
-    Commands::Upgrade(args) => cmd::upgrade::main(&args),
+    Commands::Update(args) => cmd::update::main(&args),
     Commands::Pi(args) => cmd::pi::main(&args),
     Commands::Dsh(args) => cmd::dsh::main(&args),
     Commands::Orca(args) => cmd::orca::main(&args),
@@ -75,4 +75,21 @@ fn exe_name() -> Option<String> {
   let arg0 = std::env::args_os().next()?;
   let stem = std::path::Path::new(&arg0).file_stem()?;
   Some(stem.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::Parser;
+
+  use super::Command;
+  use super::Commands;
+
+  #[test]
+  fn update_is_the_command_and_upgrade_its_alias() -> anyhow::Result<()> {
+    for name in ["update", "upgrade", "up", "u"] {
+      let command = Command::try_parse_from(["portobello", name, "--self"])?;
+      assert!(matches!(command.command, Commands::Update(_)), "{name}");
+    }
+    Ok(())
+  }
 }

@@ -78,6 +78,11 @@ impl Installer {
     Ok(dir.join("AppRun").try_exists()?.then_some(dir))
   }
 
+  /// Whether there is a usable Orca install in `home`.
+  pub fn is_installed(&self) -> anyhow::Result<bool> {
+    Ok(self.usable()?.is_some())
+  }
+
   /// Returns the current install, installing the latest Orca first if there is none.
   pub fn ensure_installed(&self) -> anyhow::Result<PathBuf> {
     if let Some(dir) = self.usable()? {

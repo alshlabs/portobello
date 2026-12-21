@@ -10,9 +10,14 @@ use crate::platform::npm;
 
 const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";
 
+/// Whether pi has been installed into `<PORTOBELLO_HOME>/pi`.
+pub fn is_installed() -> anyhow::Result<bool> {
+  node_dir()?.try_exists().context("check pi's nodejs folder")
+}
+
 /// Returns pi's Node.js folder, installing Node.js and pi there on first start.
 pub fn ensure_installed() -> anyhow::Result<PathBuf> {
-  let node_dir = home::cmd_home("pi")?.join("nodejs");
+  let node_dir = node_dir()?;
   if !node_dir
     .try_exists()
     .with_context(|| format!("check {}", node_dir.display()))?
@@ -20,6 +25,30 @@ pub fn ensure_installed() -> anyhow::Result<PathBuf> {
     install(&node_dir)?;
   }
   Ok(node_dir)
+}
+
+/// Runs pi's own `pi update` with the bundled node/npm, waiting for it to finish:
+/// pi itself and its extensions (`--all`), or everything including models when forced.
+pub fn update(force: bool) -> anyhow::Result<()> {
+  let node_dir = ensure_installed()?;
+  let mut cmd = pi_command(&node_dir)?;
+  cmd
+    .arg("update")
+    .env("PATH", nodejs::path_with_bin(&node_dir)?);
+  if force {
+    cmd.arg("--force");
+  } else {
+    cmd.arg("--all");
+  }
+  let status = cmd.status().context("run pi update")?;
+  if !status.success() {
+    anyhow::bail!("pi update exited with {status}");
+  }
+  Ok(())
+}
+
+fn node_dir() -> anyhow::Result<PathBuf> {
+  Ok(home::cmd_home("pi")?.join("nodejs"))
 }
 
 /// `node <pi cli.js>`, with pi's own update check turned off.

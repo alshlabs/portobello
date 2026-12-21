@@ -9,4 +9,6 @@ mod proxy;
 mod serve;
 
 pub use self::main::OrcaCommand;
+pub use self::main::is_installed;
 pub use self::main::main;
+pub use self::main::update;

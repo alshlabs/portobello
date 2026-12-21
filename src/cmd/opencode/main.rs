@@ -7,6 +7,7 @@
 //! - `opencode [args...]` runs opencode, installing it first if needed.
 //! - `opencode update [--force | --check]` updates it (or only checks). `upgrade` is the same, since
 //!   opencode's own `upgrade` would install outside `PORTOBELLO_HOME`.
+//!   `portobello update` runs the same update when opencode is installed.
 
 use std::ffi::OsString;
 use std::process::Command;
@@ -55,4 +56,30 @@ pub fn main(args: &OpencodeCommand) -> anyhow::Result<()> {
   // opencode's own updater would install a second copy outside PORTOBELLO_HOME
   cmd.args(&args.args).env("OPENCODE_DISABLE_AUTOUPDATE", "1");
   match exec(&mut cmd).with_context(|| format!("run {}", bin.display()))? {}
+}
+
+/// Whether opencode has been installed into `<PORTOBELLO_HOME>/opencode`.
+pub fn is_installed() -> anyhow::Result<bool> {
+  let store = Store::new("opencode", "opencode")?;
+  Ok(store.channel_version(CHANNEL)?.is_some())
+}
+
+/// Installs the newest stable release if it's newer than the installed one, or always
+/// when `force` is set.
+pub fn update(force: bool) -> anyhow::Result<()> {
+  let store = Store::new("opencode", "opencode")?;
+  let release = release::fetch()?;
+  let version = &release.version;
+  match store.install(CHANNEL, &release, force)? {
+    None => println!("opencode: {version} (installed)"),
+    Some(previous) if previous == *version => {
+      if force {
+        println!("opencode: {version} (reinstalled)");
+      } else {
+        println!("opencode: {version} (up to date)");
+      }
+    }
+    Some(previous) => println!("opencode: {previous} → {version}"),
+  }
+  Ok(())
 }

@@ -113,10 +113,9 @@ pi
 dsh web
 
 # Upgrade (as root)
-sudo portobello upgrade
-sudo --preserve-env=PORTOBELLO_HOME dsh portable update
-sudo --preserve-env=PORTOBELLO_HOME claude update
-sudo --preserve-env=PORTOBELLO_HOME opencode update
+sudo portobello update
+# or only portobello itself
+sudo portobello update --self
 ```
 
 ## Development
