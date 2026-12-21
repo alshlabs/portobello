@@ -31,6 +31,7 @@ use super::cmd::update;
 use crate::platform::exec::exec;
 use crate::platform::home;
 use crate::platform::nodejs;
+use crate::platform::npm;
 
 pub(crate) const PACKAGE: &str = "chrome-devtools-mcp";
 
@@ -61,17 +62,20 @@ pub fn main(args: &ChromeDevtoolsMcpCommand) -> anyhow::Result<()> {
     .with_context(|| format!("check {}", node_dir.display()))?;
   if fresh_install {
     install(&node_dir, &envs)?;
-  } else if !package_dir(&node_dir).try_exists()? {
-    anyhow::bail!(
-      "{PACKAGE} is missing from {}, run `{PACKAGE} update` or delete {} to reinstall it",
-      node_dir.display(),
-      home.display()
-    );
   }
 
   let node = nodejs::node_exe(&node_dir);
+  let entry = match npm::resolve_bin(&node_dir, PACKAGE) {
+    Ok(entry) if entry.try_exists()? => entry,
+    _ => anyhow::bail!(
+      "{PACKAGE} is missing from {}, run `{PACKAGE} update` or delete {} to reinstall it",
+      node_dir.display(),
+      home.display()
+    ),
+  };
   let mut cmd = Command::new(&node);
   cmd
+    .arg(&entry)
     .args(args)
     .env("PATH", nodejs::path_with_bin(&node_dir)?);
 
