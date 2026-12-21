@@ -2,11 +2,12 @@
 
 [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`@earendil-works/pi-coding-agent`), bundled with its own Node.js and npm.
 
-Portobello's `pi` has its own subcommands. Pi's prompts and flags go after `pi exec`:
+Portobello's `pi` intercepts its own subcommands and forwards every other argument to pi:
 
 ```bash
 pi                               # start pi's TUI
-pi exec [args...]                # run pi with every argument forwarded: pi exec --continue, pi exec -p "task"
+pi [args...]                     # run pi with every argument forwarded: pi --session xxxx, pi --continue, pi -p "task"
+pi exec [args...]                # same, for prompts that would otherwise name a subcommand
 pi node ...                      # run pi's bundled node
 pi npm ...                      # run pi's bundled npm
 pi update [args...]              # pi's own `pi update` (--extensions, --models, --all, ...), run with the bundled node/npm
@@ -15,10 +16,11 @@ pi acp                           # an ACP agent over stdio, for editors
 
 Pi's own update check is turned off (`PI_SKIP_VERSION_CHECK=1`); use `pi update`.
 
-Every argument after the harness name is forwarded to the harness, except for pi, whose arguments go after `pi exec`:
+Every argument after the harness name is forwarded to the harness, except for pi's wrapper subcommands:
 
 ```bash
 portobello pi                    # start pi
+portobello pi --session xxxx
 portobello pi exec -p "task"
 ```
 

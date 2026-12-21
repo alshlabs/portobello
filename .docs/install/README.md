@@ -105,7 +105,7 @@ sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/lightpanda"
 export PORTOBELLO_HOME="/usr/local/portobello/home"
 
 # Install the harnesses (the first start must run as root, as users can't write there)
-sudo --preserve-env=PORTOBELLO_HOME pi exec --version
+sudo --preserve-env=PORTOBELLO_HOME pi --version
 sudo --preserve-env=PORTOBELLO_HOME dsh --version
 sudo --preserve-env=PORTOBELLO_HOME claude --version
 sudo --preserve-env=PORTOBELLO_HOME opencode --version

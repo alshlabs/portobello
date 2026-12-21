@@ -1,5 +1,5 @@
 //! `pi exec [args...]` runs pi itself, forwarding every argument, e.g. `pi exec --continue`
-//! or `pi exec -p "fix the tests"`. Bare `pi` is the same as `pi exec` with no arguments.
+//! or `pi exec -p "fix the tests"`. Bare `pi` and `pi [args...]` are the same with no prefix.
 
 use std::ffi::OsString;
 
@@ -17,8 +17,12 @@ pub struct PiExecCommand {
 }
 
 pub fn main(args: &PiExecCommand) -> anyhow::Result<()> {
+  run(&args.args)
+}
+
+pub fn run(args: &[OsString]) -> anyhow::Result<()> {
   let node_dir = pi::ensure_installed()?;
   let mut cmd = pi::pi_command(&node_dir)?;
-  cmd.args(&args.args);
+  cmd.args(args);
   match exec(&mut cmd).context("run pi")? {}
 }
