@@ -36,6 +36,7 @@ ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/pi"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/dsh"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/opencode"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/claude"
+ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/lightpanda"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/chrome-devtools-mcp"
 
 # Then call them directly
@@ -43,6 +44,7 @@ pi
 dsh
 opencode
 claude
+lightpanda
 chrome-devtools-mcp
 ```
 
@@ -62,7 +64,7 @@ portobello update --force
 rm -rf "$HOME/.local/portobello" "$HOME/.local/bin/portobello"
 ```
 
-`update` only touches harnesses that are already installed in `$PORTOBELLO_HOME`. `upgrade`, `up` and `u` are aliases. Each harness keeps its own update command (`pi update`, `dsh portable update`, `claude update`, `opencode update`, `chrome-devtools-mcp update`, `orca update`) for updating one of them.
+`update` only touches harnesses that are already installed in `$PORTOBELLO_HOME`. `upgrade`, `up` and `u` are aliases. Each harness keeps its own update command (`pi update`, `dsh portable update`, `claude update`, `opencode update`, `lightpanda update`, `chrome-devtools-mcp update`, `orca update`) for updating one of them.
 
 Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
 
@@ -74,5 +76,6 @@ Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
 | `dsh`      | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh)     | Node.js, npm, pnpm  | [`.docs/dsh`](.docs/dsh/README.md) |
 | `claude`   | [Claude Code](https://github.com/anthropics/claude-code)               | none (native)       | [`.docs/claude`](.docs/claude/README.md) |
 | `opencode` | [opencode](https://github.com/anomalyco/opencode)                      | none (native)       | [`.docs/opencode`](.docs/opencode/README.md) |
+| `lightpanda` | [Lightpanda](https://github.com/lightpanda-io/browser) headless browser (**Linux and macOS only**) | none (native) | [`.docs/lightpanda`](.docs/lightpanda/README.md) |
 | `chrome-devtools-mcp` | [chrome-devtools-mcp](https://www.npmjs.com/package/chrome-devtools-mcp) | Node.js, npm | [`.docs/chrome-devtools-mcp`](.docs/chrome-devtools-mcp/README.md) |
 | `orca`     | [Orca](https://github.com/stablyai/orca) headless server (**Linux only**) | Orca's AppImage | [`.docs/orca`](.docs/orca/README.md) |

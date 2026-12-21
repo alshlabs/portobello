@@ -33,6 +33,10 @@ enum Commands {
   #[clap(name = "claude")]
   Claude(cmd::claude::ClaudeCommand),
 
+  /// Run Lightpanda, downloaded from its GitHub releases (all arguments are forwarded to lightpanda)
+  #[clap(name = "lightpanda")]
+  Lightpanda(cmd::lightpanda::LightpandaCommand),
+
   /// Run chrome-devtools-mcp
   #[clap(name = "chrome-devtools-mcp")]
   ChromeDevtoolsMcp(cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand),
@@ -51,6 +55,9 @@ fn main() -> anyhow::Result<()> {
     Some("orca") => return cmd::orca::main(&cmd::orca::OrcaCommand::parse()),
     Some("opencode") => return cmd::opencode::main(&cmd::opencode::OpencodeCommand::parse()),
     Some("claude") => return cmd::claude::main(&cmd::claude::ClaudeCommand::parse()),
+    Some("lightpanda") => {
+      return cmd::lightpanda::main(&cmd::lightpanda::LightpandaCommand::parse());
+    }
     Some("chrome-devtools-mcp") => {
       return cmd::chrome_devtools_mcp::main(
         &cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand::parse(),
@@ -66,6 +73,7 @@ fn main() -> anyhow::Result<()> {
     Commands::Orca(args) => cmd::orca::main(&args),
     Commands::Opencode(args) => cmd::opencode::main(&args),
     Commands::Claude(args) => cmd::claude::main(&args),
+    Commands::Lightpanda(args) => cmd::lightpanda::main(&args),
     Commands::ChromeDevtoolsMcp(args) => cmd::chrome_devtools_mcp::main(&args),
   }
 }

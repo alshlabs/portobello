@@ -29,6 +29,7 @@ ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/dsh"
 ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/orca"   # Linux only
 ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/claude"
 ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/opencode"
+ln -s "$HOME/.local/portobello/portobello" "$HOME/.local/portobello/lightpanda"
 
 # Run it
 pi
@@ -97,7 +98,8 @@ sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/portobello" && \
 sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/pi" && \
 sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/dsh" && \
 sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/claude" && \
-sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/opencode"
+sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/opencode" && \
+sudo ln -sf "/usr/local/portobello/portobello" "/usr/local/bin/lightpanda"
 
 # Every user needs the same PORTOBELLO_HOME, e.g. in /etc/environment or /etc/profile.d/portobello.sh
 export PORTOBELLO_HOME="/usr/local/portobello/home"

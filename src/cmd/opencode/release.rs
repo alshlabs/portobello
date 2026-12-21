@@ -27,12 +27,12 @@ pub fn fetch() -> anyhow::Result<Release> {
 
   let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
   let releases: Vec<GithubRelease> =
-    serde_json::from_reader(github_get(&url)?).with_context(|| format!("parse {url}"))?;
+    serde_json::from_reader(http::github_get(&url)?).with_context(|| format!("parse {url}"))?;
   let version = latest_version(&releases)?;
 
   let base = format!("https://github.com/{REPO}/releases/download/v{version}");
   let sums_url = format!("{base}/SHA256SUMS");
-  let sums = github_get(&sums_url)?
+  let sums = http::github_get(&sums_url)?
     .text()
     .with_context(|| format!("read {sums_url}"))?;
   let sha256 = checksum(&sums, &asset).with_context(|| format!("in {sums_url}"))?;
@@ -43,23 +43,6 @@ pub fn fetch() -> anyhow::Result<Release> {
     sha256,
     size: None,
     format,
-  })
-}
-
-/// GETs a GitHub URL, explaining the unauthenticated rate limit if that's
-/// what went wrong.
-fn github_get(url: &str) -> anyhow::Result<reqwest::blocking::Response> {
-  http::get(url).map_err(|err| {
-    let status = err
-      .downcast_ref::<reqwest::Error>()
-      .and_then(reqwest::Error::status);
-    if matches!(status.map(|s| s.as_u16()), Some(403 | 429)) {
-      err.context(
-        "GitHub refused the request, probably its rate limit of 60 requests an hour; try again later",
-      )
-    } else {
-      err
-    }
   })
 }
 
