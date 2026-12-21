@@ -1,7 +1,5 @@
-//! Runs `bento`, forwarding all arguments.
-//!
-//! TODO: implement. Only the `tui` and `web` subcommands are defined so far;
-//! nothing is downloaded or installed yet.
+//! Runs `bento`: `tui` opens the terminal interface, `web` is not implemented yet.
+//! Other arguments are not forwarded anywhere yet.
 
 use std::ffi::OsString;
 
@@ -56,7 +54,7 @@ pub fn main(args: &BentoCommand) -> anyhow::Result<()> {
   match args.subcommand()? {
     Some(BentoSubcommand::Tui(tui)) => tui_main(&tui),
     Some(BentoSubcommand::Web(web)) => web_main(&web),
-    None => anyhow::bail!("bento is not implemented yet"),
+    None => anyhow::bail!("usage: bento tui [--theme minimal] [--harness \"COMMAND\"]"),
   }
 }
 

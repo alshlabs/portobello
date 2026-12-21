@@ -37,7 +37,7 @@ enum Commands {
   #[clap(name = "chrome-devtools-mcp")]
   ChromeDevtoolsMcp(cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand),
 
-  /// Run bento (not implemented yet)
+  /// Run bento, a terminal interface for ACP harnesses
   #[clap(name = "bento")]
   Bento(cmd::bento::BentoCommand),
 

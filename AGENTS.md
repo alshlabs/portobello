@@ -106,7 +106,7 @@ Non-test code contains no `unsafe` and nothing that can panic.
 
 ## Async and concurrency
 
-Only `orca` is async (tokio, hyper). Everything else is blocking (`reqwest::blocking`); do not introduce async elsewhere.
+Only `orca` and `bento tui` are async (tokio; `bento tui` drives the `agent-client-protocol` SDK). Everything else is blocking (`reqwest::blocking`); do not introduce async elsewhere.
 
 - No blocking calls inside `async fn`; use the async equivalent or `spawn_blocking`.
 - Never hold a `MutexGuard` or other non-`Send` value across `.await`.

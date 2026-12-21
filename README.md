@@ -78,4 +78,15 @@ Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
 | `opencode` | [opencode](https://github.com/anomalyco/opencode)                      | none (native)       | [`.docs/opencode`](.docs/opencode/README.md) |
 | `chrome-devtools-mcp` | [chrome-devtools-mcp](https://www.npmjs.com/package/chrome-devtools-mcp) | Node.js, npm | [`.docs/chrome-devtools-mcp`](.docs/chrome-devtools-mcp/README.md) |
 | `orca`     | [Orca](https://github.com/stablyai/orca) headless server (**Linux only**) | Orca's AppImage | [`.docs/orca`](.docs/orca/README.md) |
-| `bento`    | TODO (not implemented yet)                                             | TODO            | TODO                             |
+| `bento`    | Terminal interface for ACP harnesses (`bento tui`)                     | none                | [Bento](#bento)                  |
+
+## Bento
+
+`bento tui` is a minimal readline/printline terminal for an ACP harness. Its default harness is `pi acp`; lines read from stdin are sent as prompts, agent text is printed, and tool permission requests are answered on stdin (`y` allows once, `a` always, anything else rejects).
+
+```bash
+bento tui                                  # chat with `pi acp` in the current folder
+bento tui --harness "opencode acp"         # any ACP harness: the command is split on spaces
+```
+
+`--theme minimal` is the only theme and the default. One harness and one session run per terminal.
