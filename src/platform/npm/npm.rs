@@ -12,9 +12,9 @@ use crate::platform::nodejs;
 /// Resolves the `bin` entry for `name` from the installed package's `package.json`.
 ///
 /// Follows npm's own rules: `bin` as a string is the binary named after the
-/// package, `bin` as an object is keyed by binary name, and the path is resolved
-/// relative to the package directory. A path that escapes the package directory is
-/// rejected.
+/// package, `bin` as an object is keyed by binary name (then by the unscoped name,
+/// then the only entry), and the path is resolved relative to the package
+/// directory. A path that escapes the package directory is rejected.
 pub fn resolve_bin(
   node_dir: &Path,
   name: &str,
@@ -32,7 +32,11 @@ pub fn resolve_bin(
     Some(Value::Object(bins)) => bins
       .get(name)
       .or_else(|| bins.get(name.rsplit('/').next().unwrap_or_default()))
-      .and_then(Value::as_str),
+      .and_then(Value::as_str)
+      .or_else(|| match bins.len() {
+        1 => bins.values().next().and_then(Value::as_str),
+        _ => None,
+      }),
     Some(_) | None => None,
   };
   let Some(entry) = entry else {
@@ -66,6 +70,19 @@ mod tests {
     fs::create_dir_all(&package)?;
     fs::write(package.join("package.json"), json)?;
     Ok(node_dir)
+  }
+
+  #[test]
+  fn resolves_the_only_entry_when_the_name_differs() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let node_dir = write_package(
+      root.path(),
+      "@earendil-works/pi-coding-agent",
+      r#"{"bin": {"pi": "dist/cli.js"}}"#,
+    )?;
+    let bin = resolve_bin(&node_dir, "@earendil-works/pi-coding-agent")?;
+    assert!(bin.ends_with("cli.js"), "{bin:?}");
+    Ok(())
   }
 
   #[test]
