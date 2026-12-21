@@ -1,3 +1,4 @@
+pub mod bento;
 pub mod chrome_devtools_mcp;
 pub mod claude;
 pub mod dsh;

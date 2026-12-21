@@ -37,6 +37,7 @@ ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/dsh"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/opencode"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/claude"
 ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/chrome-devtools-mcp"
+ln -sr "$HOME/.local/bin/portobello" "$HOME/.local/bin/bento"
 
 # Then call them directly
 pi
@@ -44,6 +45,7 @@ dsh
 opencode
 claude
 chrome-devtools-mcp
+bento
 ```
 
 ## Update and Uninstall
@@ -76,3 +78,4 @@ Windows, multi-user and uninstall: [`.docs/install`](.docs/install/README.md).
 | `opencode` | [opencode](https://github.com/anomalyco/opencode)                      | none (native)       | [`.docs/opencode`](.docs/opencode/README.md) |
 | `chrome-devtools-mcp` | [chrome-devtools-mcp](https://www.npmjs.com/package/chrome-devtools-mcp) | Node.js, npm | [`.docs/chrome-devtools-mcp`](.docs/chrome-devtools-mcp/README.md) |
 | `orca`     | [Orca](https://github.com/stablyai/orca) headless server (**Linux only**) | Orca's AppImage | [`.docs/orca`](.docs/orca/README.md) |
+| `bento`    | TODO (not implemented yet)                                             | TODO            | TODO                             |

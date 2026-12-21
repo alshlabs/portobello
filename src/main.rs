@@ -37,6 +37,10 @@ enum Commands {
   #[clap(name = "chrome-devtools-mcp")]
   ChromeDevtoolsMcp(cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand),
 
+  /// Run bento (not implemented yet)
+  #[clap(name = "bento")]
+  Bento(cmd::bento::BentoCommand),
+
   /// Update the installed harnesses and portobello itself
   #[clap(name = "update", visible_aliases = ["upgrade", "up", "u"])]
   Update(cmd::update::UpdateCommand),
@@ -56,6 +60,7 @@ fn main() -> anyhow::Result<()> {
         &cmd::chrome_devtools_mcp::ChromeDevtoolsMcpCommand::parse(),
       );
     }
+    Some("bento") => return cmd::bento::main(&cmd::bento::BentoCommand::parse()),
     _ => {}
   }
 
@@ -67,6 +72,7 @@ fn main() -> anyhow::Result<()> {
     Commands::Opencode(args) => cmd::opencode::main(&args),
     Commands::Claude(args) => cmd::claude::main(&args),
     Commands::ChromeDevtoolsMcp(args) => cmd::chrome_devtools_mcp::main(&args),
+    Commands::Bento(args) => cmd::bento::main(&args),
   }
 }
 
