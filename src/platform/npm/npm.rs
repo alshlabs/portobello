@@ -66,7 +66,7 @@ mod tests {
     json: &str,
   ) -> anyhow::Result<std::path::PathBuf> {
     let node_dir = root.join("nodejs");
-    let package = node_dir.join("lib").join("node_modules").join(dir);
+    let package = crate::platform::nodejs::modules_dir(&node_dir).join(dir);
     fs::create_dir_all(&package)?;
     fs::write(package.join("package.json"), json)?;
     Ok(node_dir)

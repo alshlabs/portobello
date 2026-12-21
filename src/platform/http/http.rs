@@ -16,3 +16,20 @@ pub fn get(url: &str) -> anyhow::Result<Response> {
     .and_then(Response::error_for_status)
     .with_context(|| format!("GET {url}"))
 }
+
+/// GETs a GitHub URL, explaining the unauthenticated rate limit if that's
+/// what went wrong.
+pub fn github_get(url: &str) -> anyhow::Result<Response> {
+  get(url).map_err(|err| {
+    let status = err
+      .downcast_ref::<reqwest::Error>()
+      .and_then(reqwest::Error::status);
+    if matches!(status.map(|s| s.as_u16()), Some(403 | 429)) {
+      err.context(
+        "GitHub refused the request, probably its rate limit of 60 requests an hour; try again later",
+      )
+    } else {
+      err
+    }
+  })
+}

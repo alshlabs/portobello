@@ -1,7 +1,7 @@
 //! Updates portobello and every installed harness.
 //!
 //! - `portobello update` updates every harness that has been installed into
-//!   `<PORTOBELLO_HOME>` (pi, dsh, claude, opencode, chrome-devtools-mcp, orca), then
+//!   `<PORTOBELLO_HOME>` (pi, dsh, claude, opencode, lightpanda, chrome-devtools-mcp, orca), then
 //!   portobello itself.
 //! - `portobello update --self` updates only portobello itself.
 //! - `--force` reinstalls even when a harness is already up to date.
@@ -60,6 +60,11 @@ pub fn main(args: &UpdateCommand) -> anyhow::Result<()> {
       name: "opencode",
       is_installed: crate::cmd::opencode::is_installed,
       update: crate::cmd::opencode::update,
+    },
+    Tool {
+      name: "lightpanda",
+      is_installed: crate::cmd::lightpanda::is_installed,
+      update: crate::cmd::lightpanda::update,
     },
     Tool {
       name: "chrome-devtools-mcp",

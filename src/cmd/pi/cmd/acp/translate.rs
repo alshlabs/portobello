@@ -587,16 +587,11 @@ mod tests {
 
   #[test]
   fn tool_calls_get_kinds_titles_and_locations() {
-    let call = tool_call(
-      "c1",
-      "read",
-      &json!({"path": "src/a.rs"}),
-      Path::new("/p"),
-      &[],
-    );
+    let cwd = Path::new("/p");
+    let call = tool_call("c1", "read", &json!({"path": "src/a.rs"}), cwd, &[]);
     assert_eq!(call["kind"], "read");
     assert_eq!(call["title"], "read src/a.rs");
-    assert_eq!(call["locations"], json!([{"path": "/p/src/a.rs"}]));
+    assert_eq!(call["locations"], json!([{"path": cwd.join("src/a.rs")}]));
     let bash = tool_call(
       "c2",
       "bash",

@@ -254,10 +254,11 @@ mod tests {
 
   #[test]
   fn edit_diffs_come_from_the_arguments() {
+    let cwd = Path::new("/p");
     let args = json!({"path": "a.rs", "edits": [{"oldText": "x", "newText": "y"}]});
     assert_eq!(
-      diffs("edit", &args, Path::new("/p")),
-      [json!({"type": "diff", "path": "/p/a.rs", "oldText": "x", "newText": "y"})]
+      diffs("edit", &args, cwd),
+      [json!({"type": "diff", "path": cwd.join("a.rs"), "oldText": "x", "newText": "y"})]
     );
   }
 
